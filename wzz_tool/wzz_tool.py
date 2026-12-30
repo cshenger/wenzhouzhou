@@ -65,6 +65,7 @@ NIF_ICON = 2
 NIF_TIP = 4
 NIF_INFO = 0x10
 NIIF_INFO = 1
+NIIF_USER = 0x04
 
 MF_STRING = 0x0000
 MF_SEPARATOR = 0x0800
@@ -127,10 +128,10 @@ class NOTIFYICONDATAW(ctypes.Structure):
         ("uCallbackMessage", wintypes.UINT),
         ("hIcon", wintypes.HICON),
         ("szTip", wintypes.WCHAR * 128),
-        ("uTimeoutOrVersion", wintypes.UINT),
         ("dwState", wintypes.DWORD),
         ("dwStateMask", wintypes.DWORD),
         ("szInfo", wintypes.WCHAR * 256),
+        ("uTimeoutOrVersion", wintypes.UINT),
         ("szInfoTitle", wintypes.WCHAR * 64),
         ("dwInfoFlags", wintypes.DWORD),
         ("guidItem", GUID),
@@ -758,22 +759,26 @@ class ToolApp:
             self._show_balloon_now(title, msg)
 
     def _show_balloon_now(self, title: str, msg: str) -> None:
-        if not self.hwnd:
+        if not self.hwnd or not self.cfg.get("notify", True):
             return
         try:
             nid = NOTIFYICONDATAW()
             nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
             nid.hWnd = self.hwnd
             nid.uID = 1
-            nid.uFlags = NIF_INFO
+            nid.uFlags = NIF_INFO | NIF_ICON
+            nid.hIcon = self.hicon
+            nid.uTimeoutOrVersion = 5000
             nid.szInfo = msg[:250]
             nid.szInfoTitle = title[:60]
-            nid.dwInfoFlags = NIIF_INFO
-            shell32.Shell_NotifyIconW(NIM_MODIFY, ctypes.byref(nid))
-            if self.cfg.get("notify", True):
-                user32.MessageBeep(0x40)  # MB_ICONINFORMATION
+            nid.dwInfoFlags = NIIF_USER if self.hicon else NIIF_INFO
+            kernel32.SetLastError(0)
+            ok = shell32.Shell_NotifyIconW(NIM_MODIFY, ctypes.byref(nid))
+            if not ok:
+                LOG.warning("原生气泡发送失败：Shell_NotifyIconW 返回 0，err=%s", kernel32.GetLastError())
+            user32.MessageBeep(0x40)  # MB_ICONINFORMATION
         except Exception:
-            pass
+            LOG.warning("原生气泡发送异常", exc_info=True)
 
     # -------------------- 热键与配置 --------------------
     def register_hotkeys(self) -> None:
