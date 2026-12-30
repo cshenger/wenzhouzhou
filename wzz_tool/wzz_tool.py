@@ -8,7 +8,8 @@
 3. 也可按第二个热键（默认 Alt+Shift+X）直接润色当前剪贴板文本并写回剪贴板。
 
 职责：
-- 托盘图标与右键菜单：润色剪贴板、重新加载配置、打开设置文件、打开 RAG 设置页、检查/拉起 RAG、退出；
+- 托盘图标与右键菜单：润色剪贴板、成语接龙小游戏、重新加载配置、打开设置文件、打开 RAG 设置页、检查/拉起 RAG、退出；
+- 成语接龙：托盘菜单打开独立小窗口（tkinter，独立子进程 `--game`），调用本地 /game 接口对局；
 - 全局热键注册（冲突时写入 tool_status.json 并气泡提示）；
 - RAG 服务保活：启动后检查一次，之后默认每 30 分钟检查 http://127.0.0.1:<port>/health，
   未启动时用 wzz_rag/.venv 后台拉起 uvicorn（隐藏窗口）；
@@ -87,9 +88,12 @@ ID_MENU_OPEN_SETTINGS = 4003
 ID_MENU_RAG_SETTINGS = 4004
 ID_MENU_RAG_CHECK = 4005
 ID_MENU_EXIT = 4006
+ID_MENU_GAME = 4007
 
 MENU_WND_CLASS = "WzzToolTrayWnd"
 MUTEX_NAME = "Local\\WzzToolMutex"
+GAME_WINDOW_TITLE = "文绉绉 · 成语接龙"
+GAME_MUTEX_NAME = "Local\\WzzToolGameMutex"
 
 DEFAULT_SETTINGS = {
     "hotkey_rewrite": "Alt+Shift+Z",
@@ -229,6 +233,10 @@ user32.TrackPopupMenu.argtypes = [wintypes.HMENU, wintypes.UINT, ctypes.c_int, c
 user32.TrackPopupMenu.restype = ctypes.c_int
 user32.DestroyMenu.argtypes = [wintypes.HMENU]
 user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+user32.FindWindowW.restype = wintypes.HWND
+user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.ShowWindow.restype = wintypes.BOOL
 user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 user32.PostQuitMessage.argtypes = [ctypes.c_int]
 user32.DestroyWindow.argtypes = [wintypes.HWND]
@@ -582,6 +590,80 @@ def http_get_json(url: str, timeout: float = 2.0) -> dict:
         return json.loads(resp.read().decode("utf-8"))
 
 
+def _find_icon_file() -> str:
+    here = os.path.dirname(os.path.abspath(__file__))
+    for p in (
+        os.path.join(user_dir(), "icon.ico"),
+        os.path.join(here, "icon.ico"),
+        os.path.join(here, "..", "images", "logo.ico"),
+        os.path.join(here, "..", "images", "icon.ico"),
+    ):
+        if os.path.isfile(p):
+            return os.path.abspath(p)
+    return ""
+
+
+def _spawn_rag_process(port: int):
+    """后台拉起 wzz_rag 的 uvicorn 进程，返回 Popen；失败返回 None。
+
+    直接调用 pyvenv.cfg 指向的基础解释器 + 注入 venv site-packages，
+    绕开 venv redirector 偶发 rc=5 的问题。
+    """
+    rag_dir = find_rag_root()
+    venv = os.path.join(rag_dir, ".venv") if rag_dir else ""
+    if not venv or not os.path.isdir(venv):
+        LOG.warning("找不到 wzz_rag 虚拟环境：%s", venv)
+        return None
+    py = os.path.join(venv, "Scripts", "python.exe")
+    env = os.environ.copy()
+    home = ""
+    cfg = os.path.join(venv, "pyvenv.cfg")
+    if os.path.isfile(cfg):
+        try:
+            with open(cfg, "r", encoding="utf-8-sig") as f:
+                for line in f:
+                    if line.strip().lower().startswith("home"):
+                        home = line.split("=", 1)[1].strip()
+                        break
+        except Exception:
+            pass
+    base_py = os.path.join(home, "python.exe") if home else ""
+    if base_py and os.path.isfile(base_py):
+        py = base_py
+        site_pkgs = os.path.join(venv, "Lib", "site-packages")
+        env["PYTHONPATH"] = site_pkgs + os.pathsep + env.get("PYTHONPATH", "")
+        env["VIRTUAL_ENV"] = venv
+        env["PYTHONNOUSERSITE"] = "1"
+    if not os.path.isfile(py):
+        LOG.warning("找不到 wzz_rag Python 解释器：%s", py)
+        return None
+    d = user_dir()
+    out_log = os.path.join(d, "rag_server.log")
+    err_log = os.path.join(d, "rag_server.err.log")
+    try:
+        flags = (
+            getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+            | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+        )
+        with open(out_log, "ab") as fo, open(err_log, "ab") as fe:
+            proc = subprocess.Popen(
+                [py, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)],
+                cwd=rag_dir,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=fo,
+                stderr=fe,
+                creationflags=flags,
+                close_fds=True,
+            )
+        LOG.info("已后台拉起 RAG 服务（pid=%s，解释器=%s），端口=%d，cwd=%s",
+                 proc.pid, os.path.basename(home) if home else "venv", port, rag_dir)
+        return proc
+    except Exception as exc:
+        LOG.warning("拉起 RAG 服务失败：%s (%s)", type(exc).__name__, exc)
+        return None
+
+
 # ---------------------------------------------------------------------- 托盘应用
 
 
@@ -604,16 +686,7 @@ class ToolApp:
         self.icon_path = self._find_icon()
 
     def _find_icon(self) -> str:
-        here = os.path.dirname(os.path.abspath(__file__))
-        for p in (
-            os.path.join(user_dir(), "icon.ico"),
-            os.path.join(here, "icon.ico"),
-            os.path.join(here, "..", "images", "logo.ico"),
-            os.path.join(here, "..", "images", "icon.ico"),
-        ):
-            if os.path.isfile(p):
-                return os.path.abspath(p)
-        return ""
+        return _find_icon_file()
 
     # -------------------- RAG 服务保活 --------------------
     def rag_healthy(self) -> bool:
@@ -635,71 +708,21 @@ class ToolApp:
         now = time.time()
         if not force_launch and (now - self.last_launch_ts) < 60:
             return False
-        rag_dir = find_rag_root()
-        venv = os.path.join(rag_dir, ".venv") if rag_dir else ""
-        if not venv or not os.path.isdir(venv):
-            LOG.warning("找不到 wzz_rag 虚拟环境：%s", venv)
-            return False
-        # 直接调用 pyvenv.cfg 指向的基础解释器 + 注入 venv site-packages：
-        # 绕开 venv 自带 redirector（偶发 rc=5）以及 PowerShell Start-Process（偶发静默不生效）
-        py = os.path.join(venv, "Scripts", "python.exe")
-        env = os.environ.copy()
-        home = ""
-        cfg = os.path.join(venv, "pyvenv.cfg")
-        if os.path.isfile(cfg):
-            try:
-                with open(cfg, "r", encoding="utf-8-sig") as f:
-                    for line in f:
-                        if line.strip().lower().startswith("home"):
-                            home = line.split("=", 1)[1].strip()
-                            break
-            except Exception:
-                pass
-        base_py = os.path.join(home, "python.exe") if home else ""
-        if base_py and os.path.isfile(base_py):
-            py = base_py
-            site_pkgs = os.path.join(venv, "Lib", "site-packages")
-            env["PYTHONPATH"] = site_pkgs + os.pathsep + env.get("PYTHONPATH", "")
-            env["VIRTUAL_ENV"] = venv
-            env["PYTHONNOUSERSITE"] = "1"
-        if not os.path.isfile(py):
-            LOG.warning("找不到 wzz_rag Python 解释器：%s", py)
-            return False
         self.last_launch_ts = now
-        d = user_dir()
-        out_log = os.path.join(d, "rag_server.log")
-        err_log = os.path.join(d, "rag_server.err.log")
-        try:
-            flags = (
-                getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
-                | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
-            )
-            with open(out_log, "ab") as fo, open(err_log, "ab") as fe:
-                proc = subprocess.Popen(
-                    [py, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(self.port)],
-                    cwd=rag_dir,
-                    env=env,
-                    stdin=subprocess.DEVNULL,
-                    stdout=fo,
-                    stderr=fe,
-                    creationflags=flags,
-                    close_fds=True,
-                )
-            LOG.info("已后台拉起 RAG 服务（pid=%s，解释器=%s），端口=%d，cwd=%s", proc.pid, os.path.basename(home) if home else "venv", self.port, rag_dir)
-
-            def _watch_proc():
-                time.sleep(3.0)
-                rc = proc.poll()
-                if rc is not None:
-                    LOG.warning("RAG 子进程启动后退出 rc=%s，将缩短重试间隔", rc)
-                    self.last_launch_ts = 0.0
-
-            threading.Thread(target=_watch_proc, daemon=True, name="wzz-rag-launch-watch").start()
-            return True
-        except Exception as exc:
-            LOG.warning("拉起 RAG 服务失败：%s (%s)", type(exc).__name__, exc)
+        proc = _spawn_rag_process(self.port)
+        if proc is None:
             self.last_launch_ts = 0.0
             return False
+
+        def _watch_proc():
+            time.sleep(3.0)
+            rc = proc.poll()
+            if rc is not None:
+                LOG.warning("RAG 子进程启动后退出 rc=%s，将缩短重试间隔", rc)
+                self.last_launch_ts = 0.0
+
+        threading.Thread(target=_watch_proc, daemon=True, name="wzz-rag-launch-watch").start()
+        return True
 
     def keepalive_loop(self) -> None:
         if os.environ.get("WZZ_TOOL_NO_KEEPALIVE", "") == "1":
@@ -821,6 +844,24 @@ class ToolApp:
             os.startfile(p)
         except Exception:
             self.notify(APP_TITLE, "无法打开设置文件：%s" % p)
+
+    def open_game_window(self) -> None:
+        """以独立子进程启动成语接龙小窗口，避免 Tk 与 Win32 消息循环互相干扰。"""
+        script = os.path.abspath(__file__)
+        cmd = [sys.executable, script, "--game", "--port", str(self.port)]
+        try:
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+            subprocess.Popen(
+                cmd,
+                cwd=os.path.dirname(script),
+                creationflags=flags,
+                stdin=subprocess.DEVNULL,
+                close_fds=True,
+            )
+            LOG.info("已启动成语接龙小窗口 port=%d", self.port)
+        except Exception as exc:
+            LOG.warning("启动成语接龙失败：%s", exc)
+            self.notify(APP_TITLE, "打开成语接龙失败：%s" % type(exc).__name__)
 
     # -------------------- 润色流程 --------------------
     def start_rewrite(self, mode: str) -> None:
@@ -1004,6 +1045,7 @@ class ToolApp:
             hk_cl = self.cfg.get("hotkey_clipboard", "")
             user32.AppendMenuW(hmenu, MF_STRING, ID_MENU_INFO, "选中文字后按 %s 润色" % hk_rw)
             user32.AppendMenuW(hmenu, MF_STRING, ID_MENU_CLIP, "润色剪贴板文本（%s）" % hk_cl)
+            user32.AppendMenuW(hmenu, MF_STRING, ID_MENU_GAME, "成语接龙小游戏…")
             user32.AppendMenuW(hmenu, MF_SEPARATOR, 0, None)
             user32.AppendMenuW(hmenu, MF_STRING, ID_MENU_RELOAD, "重新加载配置 / 热键")
             user32.AppendMenuW(hmenu, MF_STRING, ID_MENU_OPEN_SETTINGS, "打开工具设置文件（settings.json）")
@@ -1030,6 +1072,8 @@ class ToolApp:
                 self.cfg.get("hotkey_rewrite"), self.cfg.get("hotkey_clipboard")))
         elif cmd == ID_MENU_CLIP:
             self.start_rewrite("clipboard")
+        elif cmd == ID_MENU_GAME:
+            self.open_game_window()
         elif cmd == ID_MENU_RELOAD:
             self.reload_config()
         elif cmd == ID_MENU_OPEN_SETTINGS:
@@ -1152,6 +1196,275 @@ class ToolApp:
         self.stop_event.set()
 
 
+# ---------------------------------------------------------------------- 成语接龙小窗口
+
+
+def _game_single_mutex():
+    """保证同时只有一个接龙窗口；已有窗口则激活置前并返回 None。"""
+    h = kernel32.CreateMutexW(None, False, GAME_MUTEX_NAME)
+    if kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+        hwnd = user32.FindWindowW(None, GAME_WINDOW_TITLE)
+        if hwnd:
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+            user32.SetForegroundWindow(hwnd)
+        return None
+    return h
+
+
+def run_game_window(port: int) -> int:
+    """以独立进程显示成语接龙窗口（tkinter 标准库，无需额外依赖）。"""
+    import tkinter as tk
+    from tkinter import ttk
+
+    _mutex = _game_single_mutex()
+    if _mutex is None:
+        return 0
+
+    FONT = "Microsoft YaHei UI"
+    BG = "#F7F4EE"
+    INK = "#2E2A26"
+    ACCENT = "#7B4B2A"
+    MUTED = "#8A8178"
+    OK = "#2E7D5B"
+    WARN = "#C2543E"
+
+    class GameWindow:
+        def __init__(self, root: tk.Tk):
+            self.root = root
+            self.port = port
+            self.sid = "tray-%d-%d" % (os.getpid(), int(time.time()))
+            self.active = False
+            self.busy = False
+            self.launched = False
+
+            root.title(GAME_WINDOW_TITLE)
+            root.geometry("580x590")
+            root.minsize(480, 460)
+            root.configure(bg=BG)
+            icon = _find_icon_file()
+            if icon:
+                try:
+                    root.iconbitmap(icon)
+                except Exception:
+                    pass
+
+            style = ttk.Style(root)
+            try:
+                style.theme_use("clam")
+            except Exception:
+                pass
+            style.configure("Wzz.TEntry", font=(FONT, 11), padding=6)
+            style.configure("Wzz.TButton", font=(FONT, 10), padding=6)
+
+            # 顶部标题栏
+            head = tk.Frame(root, bg=ACCENT, height=52)
+            head.pack(fill="x")
+            head.pack_propagate(False)
+            tk.Label(head, text="文绉绉 · 成语接龙", font=(FONT, 14, "bold"),
+                     fg="#FFFFFF", bg=ACCENT).pack(side="left", padx=16)
+            self.round_var = tk.StringVar(value="第 0 轮")
+            tk.Label(head, textvariable=self.round_var, font=(FONT, 10),
+                     fg="#F3E6D8", bg=ACCENT).pack(side="right", padx=16)
+
+            sub = tk.Frame(root, bg=BG)
+            sub.pack(fill="x", padx=18, pady=(10, 0))
+            self.expected_var = tk.StringVar(value="正在开局…")
+            tk.Label(sub, textvariable=self.expected_var, font=(FONT, 11, "bold"),
+                     fg=ACCENT, bg=BG, anchor="w").pack(fill="x")
+            tk.Label(sub, text="接末字同字或同音（声调不限）· 输入 gg 认输并查看可接成语",
+                     font=(FONT, 9), fg=MUTED, bg=BG, anchor="w").pack(fill="x")
+
+            # 当前 AI 出的成语
+            card = tk.Frame(root, bg="#FFFDF9", highlightbackground="#E4DBCE", highlightthickness=1)
+            card.pack(fill="x", padx=18, pady=10)
+            self.idiom_var = tk.StringVar(value="…")
+            self.pinyin_var = tk.StringVar(value="")
+            self.explain_var = tk.StringVar(value="")
+            tk.Label(card, textvariable=self.idiom_var, font=(FONT, 26, "bold"),
+                     fg=INK, bg="#FFFDF9").pack(pady=(14, 2))
+            tk.Label(card, textvariable=self.pinyin_var, font=(FONT, 10),
+                     fg=MUTED, bg="#FFFDF9").pack()
+            tk.Label(card, textvariable=self.explain_var, font=(FONT, 9),
+                     fg=MUTED, bg="#FFFDF9", wraplength=510, justify="center").pack(pady=(4, 12))
+
+            # 对局记录
+            log_frame = tk.Frame(root, bg=BG)
+            log_frame.pack(fill="both", expand=True, padx=18)
+            self.log = tk.Text(log_frame, height=8, wrap="word", font=(FONT, 10),
+                               bg="#FFFDF9", fg=INK, relief="flat",
+                               highlightbackground="#E4DBCE", highlightthickness=1,
+                               padx=10, pady=8, state="disabled")
+            self.log.tag_configure("warn", foreground=WARN)
+            self.log.tag_configure("ok", foreground=OK)
+            self.log.tag_configure("sys", foreground=MUTED)
+            sb = ttk.Scrollbar(log_frame, orient="vertical", command=self.log.yview)
+            self.log.configure(yscrollcommand=sb.set)
+            sb.pack(side="right", fill="y")
+            self.log.pack(side="left", fill="both", expand=True)
+
+            # 输入区
+            inp = tk.Frame(root, bg=BG)
+            inp.pack(fill="x", padx=18, pady=(10, 0))
+            self.entry = ttk.Entry(inp, style="Wzz.TEntry", state="disabled")
+            self.entry.pack(side="left", fill="x", expand=True)
+            self.entry.bind("<Return>", lambda _e: self.submit())
+            self.btn_submit = ttk.Button(inp, text="接龙", style="Wzz.TButton",
+                                         command=self.submit, state="disabled")
+            self.btn_submit.pack(side="left", padx=(8, 0))
+
+            # 操作按钮
+            ops = tk.Frame(root, bg=BG)
+            ops.pack(fill="x", padx=18, pady=8)
+            self.btn_restart = ttk.Button(ops, text="重新开始", style="Wzz.TButton", command=self.restart)
+            self.btn_restart.pack(side="left")
+            self.btn_quit = ttk.Button(ops, text="认输 / 看提示", style="Wzz.TButton",
+                                       command=self.give_up, state="disabled")
+            self.btn_quit.pack(side="left", padx=8)
+            ttk.Button(ops, text="关闭", style="Wzz.TButton", command=root.destroy).pack(side="right")
+
+            self.status_var = tk.StringVar(value="")
+            self.status_label = tk.Label(root, textvariable=self.status_var, font=(FONT, 9),
+                                         fg=MUTED, bg=BG, anchor="w")
+            self.status_label.pack(fill="x", padx=18, pady=(0, 10))
+
+            self._call("cyjl", auto_launch=True)
+            root.after(150, self._bring_front)
+
+        def _bring_front(self):
+            try:
+                self.root.lift()
+                self.root.attributes("-topmost", True)
+                self.root.after(250, lambda: self.root.attributes("-topmost", False))
+                self.entry.focus_set()
+            except Exception:
+                pass
+
+        def _append(self, text: str, tag: str = "normal"):
+            self.log.configure(state="normal")
+            self.log.insert("end", text, tag)
+            self.log.see("end")
+            self.log.configure(state="disabled")
+
+        def _set_status(self, text: str, color: str = MUTED):
+            self.status_var.set(text)
+            try:
+                self.status_label.configure(fg=color)
+            except tk.TclError:
+                pass
+
+        def _set_busy(self, busy: bool):
+            self.busy = busy
+            try:
+                self.btn_submit.configure(state="disabled" if (busy or not self.active) else "normal")
+                self.btn_restart.configure(state="disabled" if busy else "normal")
+                self.btn_quit.configure(state="disabled" if (busy or not self.active) else "normal")
+                self.entry.configure(state="disabled" if (busy or not self.active) else "normal")
+            except tk.TclError:
+                pass
+
+        def _call(self, text: str, auto_launch: bool = False):
+            if self.busy:
+                return
+            self._set_busy(True)
+            self._set_status("请求本地服务…")
+
+            def worker():
+                url = "http://127.0.0.1:%d/game" % self.port
+                payload = {"text": text, "session_id": self.sid}
+                res = None
+                err = None
+                try:
+                    res = http_post_json(url, payload, timeout=10.0)
+                except Exception as e1:
+                    err = e1
+                    if auto_launch and not self.launched:
+                        self.launched = True
+                        self.root.after(0, lambda: self._set_status("本地 RAG 服务未启动，正在尝试拉起…"))
+                        if _spawn_rag_process(self.port) is not None:
+                            for _ in range(60):  # 最多等 30 秒
+                                time.sleep(0.5)
+                                try:
+                                    http_get_json("http://127.0.0.1:%d/health" % self.port, timeout=1.0)
+                                    break
+                                except Exception:
+                                    pass
+                            try:
+                                res = http_post_json(url, payload, timeout=10.0)
+                                err = None
+                            except Exception as e2:
+                                err = e2
+                try:
+                    self.root.after(0, lambda: self._on_response(res, err))
+                except tk.TclError:
+                    pass
+
+            threading.Thread(target=worker, daemon=True, name="wzz-game-call").start()
+
+        def _on_response(self, res, err):
+            self._set_busy(False)
+            if err is not None or not isinstance(res, dict):
+                self._append("本地 RAG 服务暂不可用（%s）。请右键托盘选「检查 / 拉起本地 RAG 服务」，"
+                             "或双击项目根目录 start.bat，然后点击「重新开始」。\n" % (
+                                 type(err).__name__ if err else "空响应"), "warn")
+                self._set_status("服务未就绪", WARN)
+                return
+
+            event = str(res.get("event") or "")
+            message = str(res.get("message") or "")
+            tag = "warn" if event == "user_wrong" else ("ok" if event in ("ai_give_up", "gg") else "normal")
+            self._append(message + "\n\n", tag)
+
+            idiom = str(res.get("ai_idiom") or "")
+            if idiom:
+                self.idiom_var.set(idiom)
+                self.pinyin_var.set(str(res.get("pinyin") or ""))
+                self.explain_var.set(str(res.get("explanation") or ""))
+            elif event == "gg":
+                self.idiom_var.set("对局结束")
+                self.pinyin_var.set("")
+                self.explain_var.set("最后一轮 AI 成语：" + str(res.get("last_ai_idiom") or "—"))
+
+            self.active = bool(res.get("active"))
+            self.round_var.set("第 %d 轮" % int(res.get("round") or 0))
+            if self.active and res.get("expected_char"):
+                self.expected_var.set("需接末字：「%s」（%s） · 同字或同音" % (
+                    res.get("expected_char"), res.get("expected_pinyin") or ""))
+            elif self.active:
+                self.expected_var.set("请继续接龙…")
+            else:
+                self.expected_var.set("对局已结束 · 点「重新开始」再来一局")
+
+            self._set_busy(False)
+            self._set_status("本地服务已连接", OK)
+            if self.active:
+                self.entry.delete(0, "end")
+                try:
+                    self.entry.focus_set()
+                except tk.TclError:
+                    pass
+
+        def submit(self):
+            if not self.active or self.busy:
+                return
+            text = self.entry.get().strip()
+            if not text:
+                return
+            self.entry.delete(0, "end")
+            self._call(text)
+
+        def restart(self):
+            self._call("cyjl", auto_launch=True)
+
+        def give_up(self):
+            if self.active and not self.busy:
+                self._call("gg")
+
+    root = tk.Tk()
+    GameWindow(root)
+    root.mainloop()
+    return 0
+
+
 def selftest() -> int:
     cfg = load_settings()
     port = resolve_port(cfg)
@@ -1181,6 +1494,14 @@ def main(argv=None) -> int:
     if "--version" in argv:
         print("%s %s" % (APP_NAME, VERSION))
         return 0
+    if "--game" in argv:
+        port = resolve_port(load_settings())
+        if "--port" in argv:
+            try:
+                port = int(argv[argv.index("--port") + 1])
+            except (ValueError, IndexError):
+                pass
+        return run_game_window(port)
     app = ToolApp()
     try:
         app.run()
