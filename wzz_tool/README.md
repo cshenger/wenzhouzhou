@@ -56,7 +56,7 @@
 | `server_port`        | `0`           | `0` 表示自动：优先读 `%LOCALAPPDATA%\wzz_rag\settings.json` 的 `server_port`，否则 `8765` |
 | `rag_check_interval_min` | `30`      | 定时检查 / 拉起 RAG 服务的间隔（分钟，1~1440）                                                |
 | `restore_clipboard`  | `true`        | 替换完成后是否恢复原剪贴板文本                                                               |
-| `notify`             | `true`        | 是否显示原生通知（应用名「文绉绉」+ 高清 Logo，带系统提示音）                                          |
+| `notify`             | `true`        | 是否显示普通通知（默认开启）；设为 `false` 仅关闭普通提示，启动失败、报错、断联等关键通知始终显示                        |
 
 热键格式：`修饰键+...+主键`，修饰键支持 `Ctrl` / `Shift` / `Alt` / `Win`（至少一个），主键支持 `A-Z`、`0-9`、`F1-F24`、`Space`。若热键被其它软件占用，`tool_status.json` 会记录 `hotkey_conflicts` 并气泡提示。
 
@@ -76,7 +76,7 @@
 - 应用名显示为 **「文绉绉」**（由开始菜单带 `AppUserModelID=WenZhouZhou.RewriteTool` 的 `文绉绉.lnk` 决定，首次发通知时自动创建，卸载时自动移除）；
 - 通知图标使用 256×256 高清 `logo.png`，不再是模糊的 32×32 小图标；
 - 同一次润色的「正在润色…」与「已替换…」会覆盖同一条横幅，不会连弹刷屏；
-- 若系统不支持 WinRT，自动回退到传统托盘气泡，核心润色链路不受影响；`notify: false` 可关闭通知。
+- 若系统不支持 WinRT，自动回退到传统托盘气泡，核心润色链路不受影响；`notify: false` 仅关闭普通提示（如润色进度、操作成功等），**启动失败、服务断联、异常报错等关键通知无法关闭，始终显示**。
 
 ## 目录
 

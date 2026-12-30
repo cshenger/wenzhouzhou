@@ -1028,9 +1028,11 @@ class ToolApp:
                 break
 
     # -------------------- 通知 --------------------
-    def notify(self, title: str, msg: str) -> None:
+    def notify(self, title: str, msg: str, important: bool = False) -> None:
+        """发送通知。important=True 为关键通知（启动失败 / 报错 / 断联等），
+        不受 settings.json 中 notify=false 的影响，始终显示。"""
         with self._notify_lock:
-            self._notify_queue.append((str(title), str(msg)))
+            self._notify_queue.append((str(title), str(msg), bool(important)))
         if self.hwnd:
             try:
                 user32.PostMessageW(self.hwnd, WM_APP_NOTIFY, 0, 0)
@@ -1040,11 +1042,14 @@ class ToolApp:
     def _flush_notify(self) -> None:
         with self._notify_lock:
             items, self._notify_queue = self._notify_queue, []
-        for title, msg in items:
-            self._show_balloon_now(title, msg)
+        for title, msg, important in items:
+            self._show_balloon_now(title, msg, important)
 
-    def _show_balloon_now(self, title: str, msg: str) -> None:
-        if not self.hwnd or not self.cfg.get("notify", True):
+    def _show_balloon_now(self, title: str, msg: str, important: bool = False) -> None:
+        if not self.hwnd:
+            return
+        # 普通通知受 notify 配置控制；关键通知（错误 / 断联等）始终显示
+        if not important and not self.cfg.get("notify", True):
             return
         if self._show_winrt_toast(title, msg):
             return
@@ -1125,7 +1130,7 @@ class ToolApp:
         self.port = resolve_port(self.cfg)
         self.register_hotkeys()
         if self.conflicts:
-            self.notify(APP_TITLE, "热键注册有问题：" + "；".join(self.conflicts))
+            self.notify(APP_TITLE, "热键注册有问题：" + "；".join(self.conflicts), important=True)
         else:
             self.notify(APP_TITLE, "配置已重新加载，热键：润色选区 %s / 润色剪贴板 %s" % (
                 self.cfg.get("hotkey_rewrite"), self.cfg.get("hotkey_clipboard")))
@@ -1151,7 +1156,7 @@ class ToolApp:
                 atomic_write_json(p, self.cfg)
             os.startfile(p)
         except Exception:
-            self.notify(APP_TITLE, "无法打开设置文件：%s" % p)
+            self.notify(APP_TITLE, "无法打开设置文件：%s" % p, important=True)
 
     def open_game_window(self) -> None:
         """以独立子进程启动成语接龙小窗口，避免 Tk 与 Win32 消息循环互相干扰。"""
@@ -1169,7 +1174,7 @@ class ToolApp:
             LOG.info("已启动成语接龙小窗口 port=%d", self.port)
         except Exception as exc:
             LOG.warning("启动成语接龙失败：%s", exc)
-            self.notify(APP_TITLE, "打开成语接龙失败：%s" % type(exc).__name__)
+            self.notify(APP_TITLE, "打开成语接龙失败：%s" % type(exc).__name__, important=True)
 
     # -------------------- 润色流程 --------------------
     def start_rewrite(self, mode: str) -> None:
@@ -1189,7 +1194,7 @@ class ToolApp:
                 self._rewrite_clipboard()
         except Exception as exc:  # 任何异常都不能让工具退出
             LOG.warning("润色流程异常：%s", type(exc).__name__)
-            self.notify(APP_TITLE, "润色过程出错：%s" % type(exc).__name__)
+            self.notify(APP_TITLE, "润色过程出错：%s" % type(exc).__name__, important=True)
         finally:
             with self._busy_lock:
                 self._busy = False
@@ -1218,7 +1223,7 @@ class ToolApp:
         timeout = float(cfg.get("rewrite_timeout_ms", 12000)) / 1000.0
 
         if not self.rag_healthy():
-            self.notify(APP_TITLE, self._service_down_message())
+            self.notify(APP_TITLE, self._service_down_message(), important=True)
             LOG.info("选区润色取消：RAG 服务未启动")
             return
 
@@ -1269,12 +1274,12 @@ class ToolApp:
             out, idiom = self._call_rewrite(text, timeout)
         except Exception as exc:
             self._restore_clipboard(orig_text)
-            self.notify(APP_TITLE, "文绉绉：服务暂不可用（%s）。%s" % (type(exc).__name__, self._service_down_message()))
+            self.notify(APP_TITLE, "文绉绉：服务暂不可用（%s）。%s" % (type(exc).__name__, self._service_down_message()), important=True)
             LOG.warning("选区润色失败：%s len=%d", type(exc).__name__, len(text))
             return
         if not out:
             self._restore_clipboard(orig_text)
-            self.notify(APP_TITLE, "文绉绉：服务未返回有效改写（已保留原文本）")
+            self.notify(APP_TITLE, "文绉绉：服务未返回有效改写（已保留原文本）", important=True)
             LOG.warning("选区润色失败：空结果 len=%d", len(text))
             return
 
@@ -1298,7 +1303,7 @@ class ToolApp:
                 LOG.info("选区润色成功 len=%d elapsed=%.1fs idiom=%s", len(text), elapsed, idiom)
                 return
             self._restore_clipboard(orig_text)
-            self.notify(APP_TITLE, "写入剪贴板失败，原文未动")
+            self.notify(APP_TITLE, "写入剪贴板失败，原文未动", important=True)
             LOG.warning("选区润色失败：写入剪贴板失败")
             return
 
@@ -1313,7 +1318,7 @@ class ToolApp:
         max_chars = int(cfg.get("max_chars", 500))
         timeout = float(cfg.get("rewrite_timeout_ms", 12000)) / 1000.0
         if not self.rag_healthy():
-            self.notify(APP_TITLE, self._service_down_message())
+            self.notify(APP_TITLE, self._service_down_message(), important=True)
             LOG.info("剪贴板润色取消：RAG 服务未启动")
             return
         text = clipboard_get_text()
@@ -1329,11 +1334,11 @@ class ToolApp:
         try:
             out, idiom = self._call_rewrite(text, timeout)
         except Exception as exc:
-            self.notify(APP_TITLE, "文绉绉：服务暂不可用（%s）。%s" % (type(exc).__name__, self._service_down_message()))
+            self.notify(APP_TITLE, "文绉绉：服务暂不可用（%s）。%s" % (type(exc).__name__, self._service_down_message()), important=True)
             LOG.warning("剪贴板润色失败：%s len=%d", type(exc).__name__, len(text))
             return
         if not out:
-            self.notify(APP_TITLE, "文绉绉：服务未返回有效改写")
+            self.notify(APP_TITLE, "文绉绉：服务未返回有效改写", important=True)
             return
         elapsed = time.time() - t0
         if clipboard_set_text(out):
@@ -1341,7 +1346,7 @@ class ToolApp:
             self.notify(APP_TITLE, "文绉绉 ✨ 剪贴板文本已润色%s，Ctrl+V 粘贴即可（%.1f 秒）" % (suffix, elapsed))
             LOG.info("剪贴板润色成功 len=%d elapsed=%.1fs idiom=%s", len(text), elapsed, idiom)
         else:
-            self.notify(APP_TITLE, "写入剪贴板失败")
+            self.notify(APP_TITLE, "写入剪贴板失败", important=True)
 
     # -------------------- 托盘 UI --------------------
     def show_context_menu(self) -> None:
@@ -1395,7 +1400,7 @@ class ToolApp:
                 elif self.ensure_rag_service(force_launch=True):
                     self.notify(APP_TITLE, "已后台拉起本地 RAG 服务，约 10 秒后就绪")
                 else:
-                    self.notify(APP_TITLE, "拉起本地 RAG 服务失败：请先运行项目根目录 install.bat 完成安装，详见 tool.log")
+                    self.notify(APP_TITLE, "拉起本地 RAG 服务失败：请先运行项目根目录 install.bat 完成安装，详见 tool.log", important=True)
             threading.Thread(target=_check, daemon=True).start()
         elif cmd == ID_MENU_EXIT:
             user32.PostMessageW(self.hwnd, WM_CLOSE, 0, 0)
@@ -1493,7 +1498,7 @@ class ToolApp:
             os.getpid(), self.port, self.cfg.get("hotkey_rewrite"), self.cfg.get("hotkey_clipboard"), self.conflicts,
         )
         if self.conflicts:
-            self.notify(APP_TITLE, "热键注册有问题：" + "；".join(self.conflicts) + "。可在右键菜单「打开工具设置文件」修改后重新加载。")
+            self.notify(APP_TITLE, "热键注册有问题：" + "；".join(self.conflicts) + "。可在右键菜单「打开工具设置文件」修改后重新加载。", important=True)
 
         threading.Thread(target=self.keepalive_loop, daemon=True, name="wzz-tool-keepalive").start()
 
