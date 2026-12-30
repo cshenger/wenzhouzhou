@@ -3,7 +3,9 @@
 
 # 运行所需：本地 Ollama（生成模型 + 本地 Embedding 模型）。仅切回 SiliconFlow 时才需要 API Key。
 # 注意：本地 Ollama 嵌入模型与 Release 预构建索引（SiliconFlow 向量）不通用，需运行 scripts/build_index.py 本地重建一次索引。
-idiom_data_path: ../chinese-xinhua/data/idiom.json
+# 清洗合并后的成语词库（46336 条：chinese-xinhua 基底 30895 + chinese-idiom 清洗新增 15441）
+# 由 scripts/merge_idiom_data.py 生成，第三方原始数据不随仓库发布
+idiom_data_path: ../chinese-idiom/data/idiom_merged.json
 word_data_path: ../chinese-xinhua/data/word.json
 use_word_data: false
 # 成语接龙自包含词库（项目内随库提交，由 scripts/build_chain_data.py 离线生成）

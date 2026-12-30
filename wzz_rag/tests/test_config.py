@@ -45,7 +45,7 @@ def test_relative_paths_resolve_to_project_root():
     s = Settings()
     assert s.chroma_dir_abs.is_absolute()
     assert s.chroma_dir_abs.name == "chroma_db"
-    assert s.idiom_path_abs.name == "idiom.json"
+    assert s.idiom_path_abs.name == "idiom_merged.json"
 
 
 def test_chain_data_path_is_self_contained():

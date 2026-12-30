@@ -91,3 +91,11 @@ def test_existing_ids(store):
     assert store.existing_ids() == {"idiom_一丝不苟", "idiom_画蛇添足", "idiom_半途而废"}
     store.reset()
     assert store.existing_ids() == set()
+
+
+def test_delete_subset(store):
+    _seed(store)
+    assert store.delete(["idiom_画蛇添足", "idiom_不存在的词"]) == 2
+    assert store.count() == 2
+    assert store.existing_ids() == {"idiom_一丝不苟", "idiom_半途而废"}
+    assert store.delete([]) == 0

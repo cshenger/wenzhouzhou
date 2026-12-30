@@ -29,7 +29,7 @@ class Settings(BaseModel):
     model_config = ConfigDict(repr=False, extra="ignore")
 
     # ---------- 数据（前两项仅供 build_index 离线建索引；服务运行与接龙均不读取） ----------
-    idiom_data_path: Path = Path("../chinese-xinhua/data/idiom.json")
+    idiom_data_path: Path = Path("../chinese-idiom/data/idiom_merged.json")
     word_data_path: Path = Path("../chinese-xinhua/data/word.json")
     # word.json 是单字字典（16000+ 单字，释义很长），对成语改写增益有限，默认不建索引
     use_word_data: bool = False

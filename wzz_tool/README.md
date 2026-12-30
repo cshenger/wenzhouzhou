@@ -24,13 +24,13 @@
 
 ## 安装 / 卸载
 
-> 推荐直接使用项目根目录的 `install.bat`（会先创建 `wzz_rag/.venv`、下载预构建索引，再安装本托盘工具）。
+> 推荐直接使用项目根目录的 `install.bat`（会先创建 `wzz_rag/.venv`、下载或构建预构建索引，再安装本托盘工具）。
 
 - 安装（无需管理员权限，写入 `%LOCALAPPDATA%\wzz_tool` 和 HKCU 开机自启）：双击 `install.bat`，或执行
   ```powershell
   powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
   ```
-- 卸载：双击 `uninstall.bat`，或执行 `uninstall.ps1`（会停止托盘、移除 `Run\WzzTool` 自启项并删除 `%LOCALAPPDATA%\wzz_tool`；不影响 `wzz_rag` 与 Ollama）
+- 卸载：双击 `uninstall.bat`，或执行 `uninstall.ps1`（会停止托盘、移除启动文件夹自启与开始菜单通知快捷方式 `文绉绉.lnk`、删除 `%LOCALAPPDATA%\wzz_tool`；不影响 `wzz_rag` 与 Ollama）
 - 只安装不启动：`install.ps1 -NoStart`
 
 安装后托盘出现图标（若 Win11 折叠在「^」里，可拖出来）。左键点图标显示热键提示，右键菜单包含：
@@ -56,7 +56,7 @@
 | `server_port`        | `0`           | `0` 表示自动：优先读 `%LOCALAPPDATA%\wzz_rag\settings.json` 的 `server_port`，否则 `8765` |
 | `rag_check_interval_min` | `30`      | 定时检查 / 拉起 RAG 服务的间隔（分钟，1~1440）                                                |
 | `restore_clipboard`  | `true`        | 替换完成后是否恢复原剪贴板文本                                                               |
-| `notify`             | `true`        | 气泡提示是否附带提示音                                                                   |
+| `notify`             | `true`        | 是否显示原生通知（应用名「文绉绉」+ 高清 Logo，带系统提示音）                                          |
 
 热键格式：`修饰键+...+主键`，修饰键支持 `Ctrl` / `Shift` / `Alt` / `Win`（至少一个），主键支持 `A-Z`、`0-9`、`F1-F24`、`Space`。若热键被其它软件占用，`tool_status.json` 会记录 `hotkey_conflicts` 并气泡提示。
 
@@ -67,11 +67,20 @@
 - 结果返回后校验：前台窗口未切换、窗口仍存在、光标/选区位置未变化 → 写入结果到剪贴板 → 自动 `Ctrl+V` 覆盖选区 → 恢复原剪贴板
 - 任一步失败都不修改原文；日志只记录长度、耗时与结果状态，不记录文本内容
 - 托盘启动后检查一次 `/health`，之后默认每 30 分钟检查一次；RAG 服务未运行时用 `wzz_rag/.venv` 后台拉起 uvicorn（日志在 `rag_server.log`）
-- 按热键时若检测到 RAG 服务未启动，只气泡提示你从托盘菜单「检查 / 拉起本地 RAG 服务」或根目录 `start.bat` 启动，不会自动等待
+- 按热键时若检测到 RAG 服务未启动，只通知提示你从托盘菜单「检查 / 拉起本地 RAG 服务」或根目录 `start.bat` 启动，不会自动等待
+
+## 通知样式
+
+使用 Windows 原生 Toast 通知（**进程内直接调用 WinRT COM，不启动 PowerShell 等外部子进程**，避免触发本机安全软件拦截）：
+
+- 应用名显示为 **「文绉绉」**（由开始菜单带 `AppUserModelID=WenZhouZhou.RewriteTool` 的 `文绉绉.lnk` 决定，首次发通知时自动创建，卸载时自动移除）；
+- 通知图标使用 256×256 高清 `logo.png`，不再是模糊的 32×32 小图标；
+- 同一次润色的「正在润色…」与「已替换…」会覆盖同一条横幅，不会连弹刷屏；
+- 若系统不支持 WinRT，自动回退到传统托盘气泡，核心润色链路不受影响；`notify: false` 可关闭通知。
 
 ## 目录
 
-- 运行目录：`%LOCALAPPDATA%\wzz_tool\`（`wzz_tool.py`、`settings.json`、`tool_status.json`、`tool.log`、`rag_server.log`、`rag_root.txt`、`icon.ico`）
+- 运行目录：`%LOCALAPPDATA%\wzz_tool\`（`wzz_tool.py`、`settings.json`、`tool_status.json`、`tool.log`、`rag_server.log`、`rag_root.txt`、`icon.ico`、`logo.png`）
 - 源码目录：项目根目录下的 `wzz_tool/`
 - 日志：`%LOCALAPPDATA%\wzz_tool\tool.log`
 

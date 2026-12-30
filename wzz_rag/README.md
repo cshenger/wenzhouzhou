@@ -78,9 +78,10 @@ wzz_rag/
 │   ├── validator.py       # parse_llm_json / parse_pick 容错解析 + 词表校验 + 成语硬校验
 │   └── pipeline.py        # 核心编排
 ├── scripts/
-│   ├── download_index.py  # 下载 Release 预构建索引（SiliconFlow 向量，仅 EMBED_PROVIDER=siliconflow 适用）
+│   ├── download_index.py  # 下载 Release v1.1.0 预构建索引（本地 Ollama 嵌入，46336 条）
 │   ├── build_chain_data.py # 一次性导出成语接龙自包含词库（data/idiom_chain.json.gz）
 │   ├── build_index.py     # 自行重建 Chroma 索引 + 导出 index/word_set.json
+│   ├── merge_idiom_data.py # 清洗扩展成语库并与基底词库合并（增量更新前的数据准备）
 │   ├── ask.py             # 命令行测试客户端（避免 PowerShell 中文乱码）
 │   ├── diagnose_recall.py # 召回诊断：单独评估 Embedding+Chroma 的候选质量（不走 LLM）
 │   └── evaluate.py        # 评测脚本（命中率、用词率、回退率、延迟分位数）
@@ -89,7 +90,7 @@ wzz_rag/
 │   └── test_*.py          # 单元测试（全部用 Mock / Fake，不依赖外网与 Ollama）
 ├── chroma_db/             # Chroma 持久化目录（已 gitignore；本地嵌入默认由 build_index.py 本地构建）
 ├── data/
-│   └── idiom_chain.json.gz # 成语接龙自包含词库（30301 条，随项目提交）
+│   └── idiom_chain.json.gz # 成语接龙自包含词库（45742 条，随项目提交）
 ├── index/word_set.json    # 合法词表（随仓库提交；重建索引时会重新生成）
 ├── reports/               # 评测报告输出目录（已 gitignore）
 ├── config.yaml            # 非敏感默认配置
@@ -98,7 +99,7 @@ wzz_rag/
 └── README.md
 ```
 
-> 建索引的原始数据默认从 `../chinese-xinhua/data/` 读取（路径相对 `wzz_rag/` 解析，可在 `.env` 中修改）；成语接龙不读取该目录，使用项目内 `data/idiom_chain.json.gz`。
+> 建索引的原始数据默认从 `../chinese-idiom/data/idiom_merged.json` 读取（路径相对 `wzz_rag/` 解析，可在 `.env` 中修改）：由 `scripts/merge_idiom_data.py` 以 `chinese-xinhua` 30895 条为基底，清洗 `chinese-idiom` 扩展库后新增 15441 条四字成语（含生僻字成语与 89 条超长释义精简改写），合计 46336 条；第三方原始数据不随仓库发布。成语接龙不读取该目录，使用项目内 `data/idiom_chain.json.gz`。
 > 注：`word.json` 实际是单字字典（16000+ 单字，释义极长），对成语改写增益有限，因此 `USE_WORD_DATA=false` 默认不索引；需要时可设 `USE_WORD_DATA=true` 或建索引时加 `--include-words`。
 
 ## 快速开始
@@ -154,24 +155,28 @@ ollama list                                  # 确认模型存在
 
 ### 4. 准备索引
 
-**默认使用本地 Ollama Embedding**：由于本地 `quentinz/bge-large-zh-v1.5` 向量与 Release 预构建索引（SiliconFlow `BAAI/bge-large-zh-v1.5`）不在同一数值向量空间，首次使用需运行一次 `scripts/build_index.py` 本地建索引（见下方命令）。建好后后续无需重建。
-
-**若使用预构建索引（仅 `EMBED_PROVIDER=siliconflow` 时匹配）**：可下载 Release 的 `chroma_db`（30895 条，`BAAI/bge-large-zh-v1.5` 1024 维），此时才需要在 `.env` 配置 `SILICONFLOW_API_KEY`：
+**默认使用本地 Ollama Embedding（`quentinz/bge-large-zh-v1.5`）**：Release v1.1.0 附带的 `chroma_db.zip` 即由该模型生成，包含清洗合并后的 46336 条成语向量，下载解压后即可直接使用，省去本地建索引的 25~45 分钟：
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/download_index.py
 ```
 
+若切换为 SiliconFlow 嵌入或自定义模型，向量空间不同，**必须**执行下方 `scripts/build_index.py` 重建索引，不要混用预构建索引。
+
 <details open>
 <summary>本地建索引命令（build_index.py）</summary>
 
-需要成语原始数据（项目同级 `chinese-xinhua/` 目录已包含，或在 `.env` 里改 `IDIOM_DATA_PATH`），然后：
+需要成语原始数据（默认读取项目同级 `chinese-idiom/data/idiom_merged.json`；可用 `scripts/merge_idiom_data.py` 从 `chinese-xinhua` + `chinese-idiom` 生成，或在 `.env` 里改 `IDIOM_DATA_PATH`），然后：
 
 ```powershell
+# 可选：从扩展库清洗并合并出 46336 条词库（基底 chinese-xinhua 30895 + 清洗新增 15441）
+.\.venv\Scripts\python.exe scripts/merge_idiom_data.py --dry-run   # 先看清洗统计
+.\.venv\Scripts\python.exe scripts/merge_idiom_data.py             # 生成 idiom_merged.json
+
 # 先用 5 条验证 Embedding 连通性（会覆盖 word_set.json 为这 5 条）
 .\.venv\Scripts\python.exe scripts/build_index.py --limit 5
 
-# 全量构建（30895 条成语，默认先清空旧集合再写入）
+# 全量构建（46336 条成语，默认先清空旧集合再写入）
 .\.venv\Scripts\python.exe scripts/build_index.py
 
 # 断点续做：跳过已入库条目，只处理剩余部分（中断或超时失败后接着跑）
@@ -277,7 +282,7 @@ Invoke-RestMethod -Uri http://127.0.0.1:8000/rewrite -Method Post -ContentType "
 
 ## 成语接龙（输入 `cyjl` 开局）
 
-接龙引擎基于项目内自包含的 `data/idiom_chain.json.gz`（30301 条成语及其拼音，约 1.3 MB）做**纯内存图索引**，**不依赖外部成语数据目录**，也不调用 Ollama / Embedding / Chroma，单步耗时 **1ms 以内**，也不会编造词库外的成语。词库文件首次使用时才懒加载（约 0.8s），且即使改写管线未就绪也能玩。
+接龙引擎基于项目内自包含的 `data/idiom_chain.json.gz`（45742 条成语及其拼音，约 2.0 MB）做**纯内存图索引**，**不依赖外部成语数据目录**，也不调用 Ollama / Embedding / Chroma，单步耗时 **1ms 以内**，也不会编造词库外的成语。词库文件首次使用时才懒加载（约 1.2s），且即使改写管线未就绪也能玩。
 
 如需更新接龙词库，执行 `.\.venv\Scripts\python.exe scripts/build_chain_data.py`（从 `IDIOM_DATA_PATH` 一次性导出；该脚本只用于离线生成，服务运行时不会访问外部词库）。
 
@@ -315,7 +320,7 @@ curl.exe -X POST http://127.0.0.1:8000/game -H "Content-Type: application/json; 
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `IDIOM_DATA_PATH` | `../chinese-xinhua/data/idiom.json` | 建索引用成语数据（接龙不使用） |
+| `IDIOM_DATA_PATH` | `../chinese-idiom/data/idiom_merged.json` | 建索引用成语数据（清洗合并 46336 条；接龙不使用） |
 | `WORD_DATA_PATH` | `../chinese-xinhua/data/word.json` | 词语数据（可选） |
 | `USE_WORD_DATA` | `false` | 是否同时索引 word.json |
 | `IDIOM_CHAIN_DATA_PATH` | `./data/idiom_chain.json.gz` | 成语接龙自包含词库（项目内） |
@@ -426,7 +431,7 @@ curl.exe -X POST http://127.0.0.1:8000/game -H "Content-Type: application/json; 
 | `/rewrite` 返回 503 提示无法连接 Ollama | 确认 `ollama serve` 在运行、`OLLAMA_BASE_URL` 正确 |
 | Ollama 提示 model not found | 执行 `ollama pull openbmb/minicpm5-2b`，或把 `OLLAMA_MODEL` 改成 `ollama list` 中已有的模型 |
 | `/rewrite` 返回 502 | 本地嵌入：Ollama 未运行、嵌入模型未拉取或索引未用当前本地模型构建（在设置页测试 Embedding 连接）；SiliconFlow 嵌入：Key 无效/额度问题/网络不通。查看服务端错误详情 |
-| 建索引很慢 | Embedding 为远程批量调用，30895 条约需 8~12 分钟；可先用 `--limit 5` 验证链路 |
+| 建索引很慢 | 默认可先运行 `scripts/download_index.py` 下载预构建索引；若需自行重建，46336 条在线（SiliconFlow）约 10~15 分钟、本地 Ollama CPU 约 25~45 分钟，可用 `--resume` 续做或先 `--limit 5` 验证链路 |
 | 建索引时偶发 `Embedding 第 1 次尝试失败（超时）` | 远程抖动，自动重试通常能恢复；频繁出现可在 `.env` 调大 `EMBED_TIMEOUT` |
 | 建索引中途中断或某批失败 | 已完成批次已落盘，运行 `.\.venv\Scripts\python.exe scripts/build_index.py --resume` 续做 |
 | 提示 `No module named xxx` / `python` 不是内部或外部命令 | 没激活 venv 又直接敲了 `python`；改用 `.\.venv\Scripts\python.exe` 前缀，或先执行 `.\.venv\Scripts\Activate.ps1` 激活 |

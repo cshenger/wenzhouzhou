@@ -77,7 +77,7 @@ flowchart LR
    - 在 `wzz_rag/.venv` 创建虚拟环境并安装依赖；
    - 生成 `wzz_rag/.env`，默认写入 `EMBED_PROVIDER=ollama`（无需 SiliconFlow Key）；
    - 检查 Ollama，询问是否 `ollama pull` 默认生成模型（可改模型名）与本地嵌入模型 `quentinz/bge-large-zh-v1.5`（约 651MB）；
-   - 若已有与本地嵌入模型匹配的索引则跳过，否则自动执行 `scripts/build_index.py` 本地建索引（约 3 万条，CPU 上约 20~40 分钟，可 Ctrl+C 后加 `--resume` 续做）；仅当 `.env` 中显式设 `EMBED_PROVIDER=siliconflow` 时才下载 GitHub Release 预构建索引；
+   - 若已有与本地嵌入模型匹配的索引则跳过，否则优先下载 Release v1.1.0 预构建索引（本地 Ollama `quentinz/bge-large-zh-v1.5` 嵌入，46336 条，约 541MB），下载失败才自动执行 `scripts/build_index.py` 本地建索引（CPU 上约 25~45 分钟，可 Ctrl+C 后加 `--resume` 续做）；显式设 `EMBED_PROVIDER=siliconflow` 时需自行用在线嵌入建索引；
    - 安装托盘工具、写入开机自启并启动。
 4. 安装完成后托盘出现图标（Win11 可能在「^」折叠区）。用任意输入法打一句话并选中，按 **`Alt + Shift + Z`** 试试。
 
@@ -109,7 +109,7 @@ flowchart LR
 | `server_port` | `0` | `0` = 自动读取 RAG 设置里的端口，否则 `8765` |
 | `rag_check_interval_min` | `30` | 定时检查 / 拉起 RAG 服务的间隔（分钟，最小 1） |
 | `restore_clipboard` | `true` | 替换后是否恢复原剪贴板 |
-| `notify` | `true` | 气泡提示是否带提示音 |
+| `notify` | `true` | 是否显示原生通知（应用名「文绉绉」+ 高清 Logo，带系统提示音） |
 
 热键格式：`修饰键+...+主键`；修饰键支持 `Ctrl` / `Shift` / `Alt` / `Win`（至少一个），主键支持 `A-Z`、`0-9`、`F1-F24`、`Space`。示例：`Ctrl+Alt+Q`、`Alt+Shift+F2`。
 
@@ -177,11 +177,12 @@ OLLAMA_MODEL=openbmb/minicpm5-2b
 
 ## 预构建索引与自行重建
 
-- **默认本地嵌入建索引**：当前默认 `EMBED_PROVIDER=ollama` + `quentinz/bge-large-zh-v1.5`，`install.bat` 会自动调用 `wzz_rag/scripts/build_index.py` 用本地模型生成向量索引（也可手动执行该命令；预构建索引是 SiliconFlow 向量，仅 `EMBED_PROVIDER=siliconflow` 时可直接使用）。
+- **默认本地嵌入预构建索引**：当前默认 `EMBED_PROVIDER=ollama` + `quentinz/bge-large-zh-v1.5`，Release v1.1.0 附带的 `chroma_db.zip` 已用该模型生成 46336 条向量，`install.bat` 会优先下载解压（省去本地建索引的 25~45 分钟）；下载失败时才自动调用 `wzz_rag/scripts/build_index.py` 本地构建。若显式切到 `EMBED_PROVIDER=siliconflow` 或自定义嵌入模型，必须自行重建索引，不要混用预构建索引。
 - **想自己重新量化 / 换 Embedding 模型**：
-  1. 克隆原始成语数据仓库 [chinese-xinhua](https://github.com/pwxcoo/chinese-xinhua) 到 `wenzhouzhou/chinese-xinhua`（或修改 `wzz_rag/.env` 的 `IDIOM_DATA_PATH` / `WORD_DATA_PATH`）；
-  2. 在 `wzz_rag` 目录执行：
+  1. 克隆原始成语数据仓库 [chinese-xinhua](https://github.com/pwxcoo/chinese-xinhua) 到 `wenzhouzhou/chinese-xinhua`，以及扩展词库 [chinese-idiom](https://github.com/Li1Fan/chinese-idiom) 到 `wenzhouzhou/chinese-idiom`（或修改 `wzz_rag/.env` 的 `IDIOM_DATA_PATH` / `WORD_DATA_PATH`）；
+  2. 在 `wzz_rag` 目录执行清洗合并（以 chinese-xinhua 30895 条为基底，剔除异形词/参见条/非四字/叠词等噪声、并对超长释义精简改写后吸纳 15441 条，共 46336 条）并重建索引：
      ```powershell
+     .\.venv\Scripts\python.exe scripts/merge_idiom_data.py
      .\.venv\Scripts\python.exe scripts/build_index.py
      ```
   3. 若换了 Embedding 模型/维度，在设置页「Embedding / 检索」同步修改模型与维度（本地 Ollama 改 `OLLAMA_EMBED_MODEL` / `ollama_embed_model`，SiliconFlow 改 `SILICONFLOW_EMBED_MODEL`）后保存；索引元数据会自动更新并消除「索引需重建」标记。
@@ -198,7 +199,7 @@ OLLAMA_MODEL=openbmb/minicpm5-2b
 | 托盘图标找不到 | Win11 默认可能收在任务栏右下角「^」里，可拖出来固定；若重启资源管理器后图标丢失，托盘会自动重新注册，重跑 `start.bat` 也会主动通知托盘补回图标 |
 | 润色时切换了窗口，结果没替换 | 设计如此：为避免乱打字，只把结果放剪贴板并提示，粘贴即可 |
 | 安装依赖失败 | 确认 Python 版本 3.10~3.12；可手动执行 `wzz_rag\.venv\Scripts\python.exe -m pip install -r wzz_rag\requirements.txt` |
-| 本地建索引中途中断 / 太慢 | 已入库批次自动落盘，运行 `.venv\Scripts\python.exe scripts\build_index.py --resume` 断点续做；SiliconFlow 预构建索引下载慢仅限 `EMBED_PROVIDER=siliconflow` 时使用 `download_index.py --url <镜像地址>` |
+| 预构建索引下载失败 / 本地建索引太慢 | `install.bat` 在下载失败后会自动本地建索引；也可手动运行 `wzz_rag/.venv/Scripts/python.exe wzz_rag/scripts/download_index.py --url <镜像地址>`，或用 `build_index.py --resume` 断点续做 |
 | 想彻底卸载 | 双击 `uninstall.bat`（默认保留源码/虚拟环境/索引；加 `-RemoveEnv -RemoveIndex` 可一并删除） |
 
 更多 RAG 服务细节（接口、参数、评测、设计说明）见 [`wzz_rag/README.md`](wzz_rag/README.md)，托盘工具细节见 [`wzz_tool/README.md`](wzz_tool/README.md)。
@@ -213,14 +214,14 @@ wenzhouzhou/
 ├── images/logo.png
 ├── wzz_rag/                         # 本地 RAG 改写服务（FastAPI）
 │   ├── app/                         # 配置、Embedding、Ollama、Chroma、Pipeline、校验、设置页
-│   ├── scripts/                     # download_index.py / build_index.py / ask.py / evaluate.py ...
+│   ├── scripts/                     # merge_idiom_data.py / download_index.py / build_index.py / ask.py / evaluate.py ...
 │   ├── tests/                       # 单元测试（全部 Mock，不依赖外网与 Ollama）
 │   ├── data/idiom_chain.json.gz     # 成语接龙自包含词库
-│   ├── index/word_set.json          # 合法词表（随仓库提供）
+│   ├── index/word_set.json          # 合法词表（46336 条，随仓库提供）
 │   ├── config.yaml / .env.example
 │   └── README.md
 └── wzz_tool/                        # 独立托盘润色工具（Windows）
-    ├── wzz_tool.py                  # 单文件实现：热键、剪贴板、选区替换、RAG 保活
+    ├── wzz_tool.py                  # 单文件实现：热键、剪贴板、选区替换、RAG 保活、WinRT Toast 通知、接龙窗口
     ├── install.ps1 / uninstall.ps1  # 托盘安装 / 卸载
     ├── tests/                       # 端到端测试
     └── README.md
@@ -250,7 +251,7 @@ wzz_rag\.venv\Scripts\python.exe wzz_tool\wzz_tool.py --selftest
 
 ## 致谢
 
-- 成语原始数据：[chinese-xinhua](https://github.com/pwxcoo/chinese-xinhua)
+- 成语原始数据：[chinese-xinhua](https://github.com/pwxcoo/chinese-xinhua)（基底）、[chinese-idiom](https://github.com/Li1Fan/chinese-idiom)（扩展清洗）
 - 本地推理：[Ollama](https://ollama.com/)、[MiniCPM](https://github.com/OpenBMB/MiniCPM)
 - 向量检索：[ChromaDB](https://www.trychroma.com/)，嵌入模型 [BGE (`bge-large-zh-v1.5`)](https://huggingface.co/BAAI/bge-large-zh-v1.5)（本地 Ollama 运行；可选 SiliconFlow 在线接口）
 

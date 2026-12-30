@@ -4,8 +4,8 @@
 #   1. 找到 Python 3.10~3.12，在 wzz_rag/.venv 创建虚拟环境并安装依赖
 #   2. 生成 wzz_rag/.env，默认使用本地 Ollama 嵌入（无需 SiliconFlow Key）
 #   3. 检查 Ollama，必要时引导拉取生成模型（默认 openbmb/minicpm5-2b）与本地嵌入模型（quentinz/bge-large-zh-v1.5）
-#   4. 准备成语向量索引：本地嵌入模型用 scripts/build_index.py 本地建索引；
-#      仅当 EMBED_PROVIDER=siliconflow 时才下载 Release 预构建索引
+#   4. 准备成语向量索引：优先下载 Release 预构建索引（本地 Ollama 嵌入，46336 条）；
+#      下载失败或模型不匹配时回退 scripts/build_index.py 本地建索引
 #   5. 安装并启动独立托盘工具 wzz_tool（开机自启 + 全局热键）
 #
 # 用法：
@@ -270,6 +270,21 @@ Write-Step "4/5 准备成语向量索引"
 $chromaDir = Join-Path $rag "chroma_db"
 $wordSet = Join-Path $rag "index\word_set.json"
 
+# 合并词库由第三方原始数据清洗生成，不随仓库发布；本地缺失时自动准备
+$mergedData = Join-Path $root "chinese-idiom\data\idiom_merged.json"
+$baseData = Join-Path $root "chinese-xinhua\data\idiom.json"
+$extraData = Join-Path $root "chinese-idiom\data\idiom.json"
+if (-not (Test-Path $mergedData)) {
+    if ((Test-Path $baseData) -and (Test-Path $extraData)) {
+        Write-Host "正在清洗合并扩展成语词库（基底 chinese-xinhua + 清洗后的 chinese-idiom 新增）..."
+        & $venvPy (Join-Path $rag "scripts\merge_idiom_data.py")
+    } else {
+        Write-Host "WARN: 未找到合并词库 $mergedData" -ForegroundColor Yellow
+        Write-Host "      请先克隆 chinese-xinhua 与 chinese-idiom 到项目同级目录，再执行：" -ForegroundColor Yellow
+        Write-Host "      `"$venvPy`" `"$rag\scripts\merge_idiom_data.py`"" -ForegroundColor Yellow
+    }
+}
+
 if ($embedProvider -eq "ollama") {
     $indexReady = $false
     if ((Test-Path (Join-Path $chromaDir "chroma.sqlite3")) -and (Test-Path $wordSet)) {
@@ -286,24 +301,49 @@ if ($embedProvider -eq "ollama") {
         Write-Host "已跳过本地索引构建；使用前请执行：" -ForegroundColor Yellow
         Write-Host "      `"$venvPy`" `"$rag\scripts\build_index.py`""
     } else {
-        Write-Host "使用本地 Ollama 模型 $embedModelName 构建向量索引（约 3 万条成语，CPU 上可能需 20~40 分钟）。"
-        Write-Host "可随时 Ctrl+C 中断，之后加 --resume 断点续做。"
-        & $venvPy (Join-Path $rag "scripts\build_index.py")
-        if ($LASTEXITCODE -ne 0) {
-            Write-Host "WARN: 本地向量索引未完整构建完成。可稍后重新执行：" -ForegroundColor Yellow
-            Write-Host "      `"$venvPy`" `"$rag\scripts\build_index.py`"（或加 --resume 续做）"
+        Write-Host "尝试下载预构建向量索引（本地 Ollama 嵌入，46336 条，约 541MB），省去本地建索引的 25~45 分钟..."
+        & $venvPy (Join-Path $rag "scripts\download_index.py")
+        $wsAfter = $null
+        if (Test-Path $wordSet) {
+            try { $wsAfter = Get-Content $wordSet -Raw -Encoding UTF8 | ConvertFrom-Json } catch { }
+        }
+        $downloadedOk = (Test-Path (Join-Path $chromaDir "chroma.sqlite3")) -and
+                        $wsAfter -and ($wsAfter.embedding_model -eq $embedModelName) -and
+                        (-not $wsAfter.partial) -and ($wsAfter.count -gt 0)
+        if ($downloadedOk) {
+            Write-Host "预构建索引已就绪（$($wsAfter.count) 条，嵌入模型 $embedModelName）。"
+        } else {
+            Write-Host "未获得匹配的预构建索引，改用本地 Ollama 模型 $embedModelName 构建（约 4.6 万条，CPU 上可能需 25~45 分钟）。" -ForegroundColor Yellow
+            Write-Host "可随时 Ctrl+C 中断，之后加 --resume 断点续做。"
+            & $venvPy (Join-Path $rag "scripts\build_index.py")
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "WARN: 本地向量索引未完整构建完成。可稍后重新执行：" -ForegroundColor Yellow
+                Write-Host "      `"$venvPy`" `"$rag\scripts\build_index.py`"（或加 --resume 续做）"
+            }
         }
     }
 } else {
-    if (Test-Path (Join-Path $chromaDir "chroma.sqlite3")) {
-        Write-Host "已存在索引：$chromaDir（跳过下载）"
+    $sfEmbedModel = Get-EnvValue $envFile "SILICONFLOW_EMBED_MODEL"
+    if (-not $sfEmbedModel) { $sfEmbedModel = "BAAI/bge-large-zh-v1.5" }
+    $sfIndexReady = $false
+    if ((Test-Path (Join-Path $chromaDir "chroma.sqlite3")) -and (Test-Path $wordSet)) {
+        try {
+            $ws = Get-Content $wordSet -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($ws.embedding_model -eq $sfEmbedModel -and -not $ws.partial -and $ws.count -gt 0) {
+                $sfIndexReady = $true
+            }
+        } catch { }
+    }
+    if ($sfIndexReady) {
+        Write-Host "已存在与 SiliconFlow 嵌入模型 $sfEmbedModel 匹配的完整索引，跳过建索引。"
     } elseif ($SkipIndex) {
-        Write-Host "已跳过索引下载；使用前请执行：`"$venvPy`" `"$rag\scripts\download_index.py`""
+        Write-Host "已跳过索引构建；使用前请执行：`"$venvPy`" `"$rag\scripts\build_index.py`""
     } else {
-        & $venvPy (Join-Path $rag "scripts\download_index.py")
+        Write-Host "预构建索引仅适用于本地 Ollama 嵌入；当前为 SiliconFlow，改用本地构建 46336 条索引（在线约 10~15 分钟）..." -ForegroundColor Yellow
+        & $venvPy (Join-Path $rag "scripts\build_index.py")
         if ($LASTEXITCODE -ne 0) {
-            Write-Host "WARN: 预构建索引下载失败。可稍后重试：" -ForegroundColor Yellow
-            Write-Host "      `"$venvPy`" `"$rag\scripts\download_index.py`""
+            Write-Host "WARN: 向量索引未完整构建完成。可稍后重试：" -ForegroundColor Yellow
+            Write-Host "      `"$venvPy`" `"$rag\scripts\build_index.py`"（或加 --resume 续做）"
         }
     }
 }
@@ -367,6 +407,6 @@ Write-Host "安装完成！使用方式：" -ForegroundColor Green
 Write-Host "  1. 用任意输入法正常打字，选中句子"
 Write-Host "  2. 按 Alt+Shift+Z：自动润色并原位替换（默认热键，可改）"
 Write-Host "  3. 按 Alt+Shift+X：润色剪贴板文本并写回剪贴板，Ctrl+V 粘贴"
-Write-Host "  4. 托盘图标右键：检查/拉起 RAG、打开设置页（模型 / 检索 / 热键）、修改热键配置"
+Write-Host "  4. 托盘图标右键：成语接龙小游戏、检查/拉起 RAG、打开设置页（模型 / 检索 / 热键）、修改热键配置"
 Write-Host "  设置页：http://127.0.0.1:$port/settings"
 Write-Host "  热键配置：%LOCALAPPDATA%\wzz_tool\settings.json（改完右键托盘「重新加载配置 / 热键」）"

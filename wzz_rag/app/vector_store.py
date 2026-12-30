@@ -92,6 +92,15 @@ class VectorStore:
             )
         return n
 
+    def delete(self, ids: Sequence[str], batch_size: int = 128) -> int:
+        """按 id 删除条目（收紧词库时无需全量重建索引）。"""
+        id_list = [str(x) for x in ids]
+        if not id_list:
+            return 0
+        for start in range(0, len(id_list), batch_size):
+            self._collection.delete(ids=id_list[start : start + batch_size])
+        return len(id_list)
+
     def count(self) -> int:
         try:
             return int(self._collection.count())

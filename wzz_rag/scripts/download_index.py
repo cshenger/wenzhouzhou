@@ -2,7 +2,7 @@
 """下载预构建的成语向量索引（chroma_db），免去重新向量化。
 
 默认从 GitHub Release 下载：
-    https://github.com/cshenger/wenzhouzhou/releases/download/v1.0.0/chroma_db.zip
+    https://github.com/cshenger/wenzhouzhou/releases/download/v1.1.0/chroma_db.zip
 
 用法（在 wzz_rag/ 目录下执行，使用任意 Python 3.10+ 即可，不依赖第三方库）：
     .venv/Scripts/python.exe scripts/download_index.py
@@ -10,11 +10,12 @@
     .venv/Scripts/python.exe scripts/download_index.py --url <URL>  # 自定义镜像地址
 
 说明：
-- 压缩包由 SiliconFlow 的 BAAI/bge-large-zh-v1.5 生成，仅适用于 EMBED_PROVIDER=siliconflow；
-  默认本地 Ollama 嵌入（EMBED_PROVIDER=ollama）请运行 scripts/build_index.py 本地建索引。
+- 压缩包由默认本地 Ollama 嵌入模型 quentinz/bge-large-zh-v1.5（f16，1024 维）生成，包含清洗合并后的
+  46336 条成语向量，适用于默认 EMBED_PROVIDER=ollama；若显式切换 SiliconFlow 或自定义嵌入模型，
+  请运行 scripts/build_index.py 重建索引，不要直接使用本预构建索引。
 - 压缩包解压后就是 chroma_db/ 的内容（chroma.sqlite3 + 向量段目录）；
 - 脚本会校验 SHA256，下载损坏会自动报错；
-- 词表 index/word_set.json 已随仓库提交（切换本地嵌入后由 build_index.py 重新导出，以重建后的为准）。
+- 词表 index/word_set.json 已随仓库提交（切换嵌入模型后由 build_index.py 重新导出，以重建后的为准）。
 """
 from __future__ import annotations
 
@@ -30,8 +31,8 @@ import zipfile
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_URL = "https://github.com/cshenger/wenzhouzhou/releases/download/v1.0.0/chroma_db.zip"
-DEFAULT_SHA256 = "93da01ac00f48d3ba935dcb284a9efb54912f622fa44a4fd7802050f1f7bf07c"
+DEFAULT_URL = "https://github.com/cshenger/wenzhouzhou/releases/download/v1.1.0/chroma_db.zip"
+DEFAULT_SHA256 = "b0aff56cc3606a2b12247025289f407b05a40fc7a7faf3b2b7d6e9842f6ec9fb"
 
 
 def _human(n: float) -> str:

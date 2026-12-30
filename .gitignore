@@ -34,5 +34,6 @@ images/*LOGO设计*.png
 # 早期内部资料 / 第三方数据 / 旧版 PIME 方案（不随开源仓库发布）
 .workbuddy-ai/
 chinese-xinhua/
+chinese-idiom/
 wzz_input_method/
 docs/
