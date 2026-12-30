@@ -23,6 +23,7 @@ class OllamaClient:
         format_json: bool = True,
         seed: int | None = 42,
         keep_alive: str | int = "30m",
+        thinking_budget: int = 1024,
         client: httpx.Client | None = None,
     ) -> None:
         if not base_url:
@@ -38,6 +39,7 @@ class OllamaClient:
         self.format_json = format_json
         self.seed = seed
         self.keep_alive = keep_alive
+        self.thinking_budget = max(0, int(thinking_budget))
         self._owns_client = client is None
         self._client = client or httpx.Client(timeout=timeout)
 
@@ -69,10 +71,12 @@ class OllamaClient:
         - 部分思考模型把内容放在 message.thinking，content 为空时回退取 thinking。
         """
         use_format = self.format_json if format_json is None else format_json
+        # 思考模型会先消耗 reasoning token 再输出正文；不额外加预算时 64/160 的额度会被思考耗尽
+        num_predict = max_tokens + (self.thinking_budget if think else 0)
         options: dict[str, Any] = {
             "temperature": temperature,
             "num_ctx": num_ctx or self.num_ctx,
-            "num_predict": max_tokens,
+            "num_predict": num_predict,
         }
         if self.seed is not None:
             # 固定随机种子，减少同一请求多次调用结果漂移（2B 模型偶发选词/归一化不稳定）
@@ -97,12 +101,19 @@ class OllamaClient:
             raise LLMError("Ollama 响应缺少 message 字段")
 
         content = str(message.get("content") or "").strip()
-        if not content:
+        if not content and not think:
+            # 非显式思考调用时兼容个别模型把结果放进 thinking 的行为；
+            # 显式 think=True 时 content 为空说明思考耗尽预算，thinking 是推理草稿而非答案，不能当正文返回
             thinking = str(message.get("thinking") or "").strip()
             if thinking:
                 logger.warning("Ollama 返回 content 为空，回退使用 thinking 字段")
                 content = thinking
         if not content:
+            if think:
+                raise LLMError(
+                    f"模型 {self.model} 思考后未输出正文（思考预算可能被耗尽），"
+                    "可调大思考额外 token 预算或关闭思考模式"
+                )
             raise LLMError("Ollama 返回了空内容")
         return content
 
@@ -202,6 +213,7 @@ class OpenAIClient:
         model: str = "",
         timeout: float = 60.0,
         format_json: bool = True,
+        reasoning_effort: str = "",
         client: httpx.Client | None = None,
     ) -> None:
         if not base_url or not base_url.strip():
@@ -213,6 +225,7 @@ class OpenAIClient:
         self.model = model.strip()
         self.timeout = timeout
         self.format_json = format_json
+        self.reasoning_effort = (reasoning_effort or "").strip().lower()
         self._owns_client = client is None
         self._client = client or httpx.Client(timeout=timeout)
 
@@ -266,9 +279,11 @@ class OpenAIClient:
         use_format = self.format_json if format_json is None else format_json
         if use_format:
             payload["response_format"] = {"type": "json_object"}
-        return self._chat_with_retry(payload, allow_format_retry=bool(use_format))
+        if self.reasoning_effort:
+            payload["reasoning_effort"] = self.reasoning_effort
+        return self._chat_with_retry(payload, allow_param_retry=True)
 
-    def _chat_with_retry(self, payload: dict[str, Any], allow_format_retry: bool) -> str:
+    def _chat_with_retry(self, payload: dict[str, Any], allow_param_retry: bool) -> str:
         url = self._url("chat")
         try:
             resp = self._client.post(
@@ -281,9 +296,15 @@ class OpenAIClient:
                 f"无法连接远程大模型服务：{type(exc).__name__}（请检查 API Base URL 与网络）"
             ) from exc
 
-        if resp.status_code == 400 and allow_format_retry and "response_format" in payload:
-            retry_payload = {k: v for k, v in payload.items() if k != "response_format"}
-            return self._chat_with_retry(retry_payload, allow_format_retry=False)
+        # 部分 OpenAI 兼容网关不支持 response_format / reasoning_effort，遇 400 去掉重试一次
+        if resp.status_code == 400 and allow_param_retry and (
+            "response_format" in payload or "reasoning_effort" in payload
+        ):
+            retry_payload = {
+                k: v for k, v in payload.items()
+                if k not in {"response_format", "reasoning_effort"}
+            }
+            return self._chat_with_retry(retry_payload, allow_param_retry=False)
 
         if resp.status_code != 200:
             raise LLMError(
@@ -322,24 +343,25 @@ class OpenAIClient:
         return names
 
     def is_available(self, timeout: float | None = None) -> bool:
+        if not self.model:
+            return True
         try:
             names = self.list_models(timeout=timeout)
-            if names or not self.model:
-                return not self.model or self.model in names or any(
-                    n.startswith(self.model) for n in names
-                )
-            return False
-        except LLMError:
-            # 部分 OpenAI 兼容服务未开放 GET /models，降级用一次极简对话验证连通性
-            try:
-                self.chat(
-                    [{"role": "user", "content": "你好，请回复：好"}],
-                    max_tokens=8,
-                    format_json=False,
-                )
+            if any(n == self.model or n.startswith(self.model) for n in names):
                 return True
-            except LLMError:
-                return False
+            # 部分网关的 /models 只列新模型名、不列兼容别名（如 deepseek-chat），
+            # 不能据此判定不可用，再用极简对话确认一次
+        except LLMError:
+            pass
+        try:
+            self.chat(
+                [{"role": "user", "content": "你好，请回复：好"}],
+                max_tokens=8,
+                format_json=False,
+            )
+            return True
+        except LLMError:
+            return False
 
     def has_model(self, timeout: float | None = None) -> bool:
         return self.is_available(timeout=timeout)

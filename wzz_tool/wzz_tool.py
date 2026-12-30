@@ -1211,6 +1211,20 @@ def _game_single_mutex():
     return h
 
 
+def _find_logo_file() -> str:
+    """查找带透明通道的 PNG Logo（兼容源码目录与安装目录）。"""
+    here = os.path.dirname(os.path.abspath(__file__))
+    for p in (
+        os.path.join(user_dir(), "logo.png"),
+        os.path.join(here, "logo.png"),
+        os.path.join(here, "..", "images", "logo.png"),
+        os.path.join(os.getcwd(), "images", "logo.png"),
+    ):
+        if os.path.isfile(p):
+            return os.path.abspath(p)
+    return ""
+
+
 def run_game_window(port: int) -> int:
     """以独立进程显示成语接龙窗口（tkinter 标准库，无需额外依赖）。"""
     import tkinter as tk
@@ -1220,13 +1234,18 @@ def run_game_window(port: int) -> int:
     if _mutex is None:
         return 0
 
+    # 翡翠色系：浅青玉底 + 深翡翠文字，清爽不沉闷且对比度高
     FONT = "Microsoft YaHei UI"
-    BG = "#F7F4EE"
-    INK = "#2E2A26"
-    ACCENT = "#7B4B2A"
-    MUTED = "#8A8178"
-    OK = "#2E7D5B"
-    WARN = "#C2543E"
+    BG = "#F0F9F4"             # 极浅翡翠白底
+    CARD_BG = "#FCFFFD"        # 卡片底
+    BORDER = "#B5E3CE"         # 浅玉描边
+    HEADER_BG = "#CFF0DF"      # 标题栏浅翡翠（不深）
+    HEADER_FG = "#124B38"      # 深翡翠标题字
+    INK = "#1D342B"            # 正文墨色偏翠
+    ACCENT = "#1F8465"         # 主翡翠强调色
+    MUTED = "#4F7264"          # 次要说明文字（加深，保证小字清晰）
+    OK = "#1B7A53"
+    WARN = "#B83A2B"
 
     class GameWindow:
         def __init__(self, root: tk.Tk):
@@ -1236,10 +1255,11 @@ def run_game_window(port: int) -> int:
             self.active = False
             self.busy = False
             self.launched = False
+            self._logo_photo = None
 
             root.title(GAME_WINDOW_TITLE)
-            root.geometry("580x590")
-            root.minsize(480, 460)
+            root.geometry("700x790")
+            root.minsize(580, 650)
             root.configure(bg=BG)
             icon = _find_icon_file()
             if icon:
@@ -1253,47 +1273,76 @@ def run_game_window(port: int) -> int:
                 style.theme_use("clam")
             except Exception:
                 pass
-            style.configure("Wzz.TEntry", font=(FONT, 11), padding=6)
-            style.configure("Wzz.TButton", font=(FONT, 10), padding=6)
+            style.configure("Wzz.TEntry", font=(FONT, 13), padding=8,
+                            fieldbackground="#FFFFFF", foreground=INK)
+            style.configure("Wzz.TButton", font=(FONT, 12), padding=(14, 7),
+                            background="#E1F4EA", foreground=HEADER_FG,
+                            bordercolor=BORDER, lightcolor="#E1F4EA", darkcolor=BORDER)
+            style.map("Wzz.TButton",
+                      background=[("active", "#CBEEDB"), ("disabled", "#EDF7F1")],
+                      foreground=[("disabled", "#86A596")])
+            style.configure("WzzAccent.TButton", font=(FONT, 13, "bold"), padding=(20, 7),
+                            background="#BCEAD3", foreground=HEADER_FG,
+                            bordercolor="#8FD6B7")
+            style.map("WzzAccent.TButton",
+                      background=[("active", "#A3E2C5"), ("disabled", "#EDF7F1")],
+                      foreground=[("disabled", "#86A596")])
 
-            # 顶部标题栏
-            head = tk.Frame(root, bg=ACCENT, height=52)
+            # 顶部标题栏：Logo + 标题 + 轮次
+            head = tk.Frame(root, bg=HEADER_BG, height=86)
             head.pack(fill="x")
             head.pack_propagate(False)
-            tk.Label(head, text="文绉绉 · 成语接龙", font=(FONT, 14, "bold"),
-                     fg="#FFFFFF", bg=ACCENT).pack(side="left", padx=16)
+
+            logo_path = _find_logo_file()
+            if logo_path:
+                try:
+                    img = tk.PhotoImage(file=logo_path)
+                    self._logo_photo = img.subsample(4, 4)  # 256x256 -> 64x64
+                    tk.Label(head, image=self._logo_photo, bg=HEADER_BG, bd=0).pack(
+                        side="left", padx=(16, 6), pady=11)
+                except Exception as exc:
+                    LOG.warning("加载游戏 Logo 失败：%s", type(exc).__name__)
+
+            title_box = tk.Frame(head, bg=HEADER_BG)
+            title_box.pack(side="left", fill="y", padx=(4, 8), pady=14)
+            tk.Label(title_box, text="文绉绉 · 成语接龙", font=(FONT, 17, "bold"),
+                     fg=HEADER_FG, bg=HEADER_BG, anchor="w").pack(anchor="w")
+            tk.Label(title_box, text="翡翠玉局 · 字字生辉", font=(FONT, 11),
+                     fg="#2E6E55", bg=HEADER_BG, anchor="w").pack(anchor="w")
+
             self.round_var = tk.StringVar(value="第 0 轮")
-            tk.Label(head, textvariable=self.round_var, font=(FONT, 10),
-                     fg="#F3E6D8", bg=ACCENT).pack(side="right", padx=16)
+            tk.Label(head, textvariable=self.round_var, font=(FONT, 13, "bold"),
+                     fg=HEADER_FG, bg="#E7F8EF", padx=14, pady=6).pack(side="right", padx=18, pady=24)
 
             sub = tk.Frame(root, bg=BG)
-            sub.pack(fill="x", padx=18, pady=(10, 0))
+            sub.pack(fill="x", padx=20, pady=(12, 0))
             self.expected_var = tk.StringVar(value="正在开局…")
-            tk.Label(sub, textvariable=self.expected_var, font=(FONT, 11, "bold"),
+            tk.Label(sub, textvariable=self.expected_var, font=(FONT, 14, "bold"),
                      fg=ACCENT, bg=BG, anchor="w").pack(fill="x")
             tk.Label(sub, text="接末字同字或同音（声调不限）· 输入 gg 认输并查看可接成语",
-                     font=(FONT, 9), fg=MUTED, bg=BG, anchor="w").pack(fill="x")
+                     font=(FONT, 11), fg=MUTED, bg=BG, anchor="w").pack(fill="x", pady=(3, 0))
 
             # 当前 AI 出的成语
-            card = tk.Frame(root, bg="#FFFDF9", highlightbackground="#E4DBCE", highlightthickness=1)
-            card.pack(fill="x", padx=18, pady=10)
+            card = tk.Frame(root, bg=CARD_BG, highlightbackground=BORDER, highlightthickness=1)
+            card.pack(fill="x", padx=20, pady=12)
             self.idiom_var = tk.StringVar(value="…")
             self.pinyin_var = tk.StringVar(value="")
             self.explain_var = tk.StringVar(value="")
-            tk.Label(card, textvariable=self.idiom_var, font=(FONT, 26, "bold"),
-                     fg=INK, bg="#FFFDF9").pack(pady=(14, 2))
-            tk.Label(card, textvariable=self.pinyin_var, font=(FONT, 10),
-                     fg=MUTED, bg="#FFFDF9").pack()
-            tk.Label(card, textvariable=self.explain_var, font=(FONT, 9),
-                     fg=MUTED, bg="#FFFDF9", wraplength=510, justify="center").pack(pady=(4, 12))
+            tk.Label(card, textvariable=self.idiom_var, font=(FONT, 34, "bold"),
+                     fg=HEADER_FG, bg=CARD_BG).pack(pady=(16, 4))
+            tk.Label(card, textvariable=self.pinyin_var, font=(FONT, 13),
+                     fg=ACCENT, bg=CARD_BG).pack()
+            tk.Label(card, textvariable=self.explain_var, font=(FONT, 12),
+                     fg="#33594A", bg=CARD_BG, wraplength=620, justify="center").pack(pady=(6, 14))
 
             # 对局记录
             log_frame = tk.Frame(root, bg=BG)
-            log_frame.pack(fill="both", expand=True, padx=18)
-            self.log = tk.Text(log_frame, height=8, wrap="word", font=(FONT, 10),
-                               bg="#FFFDF9", fg=INK, relief="flat",
-                               highlightbackground="#E4DBCE", highlightthickness=1,
-                               padx=10, pady=8, state="disabled")
+            log_frame.pack(fill="both", expand=True, padx=20)
+            self.log = tk.Text(log_frame, height=8, wrap="word", font=(FONT, 12),
+                               bg=CARD_BG, fg=INK, relief="flat", spacing3=3,
+                               insertbackground=ACCENT,
+                               highlightbackground=BORDER, highlightthickness=1,
+                               padx=12, pady=10, state="disabled")
             self.log.tag_configure("warn", foreground=WARN)
             self.log.tag_configure("ok", foreground=OK)
             self.log.tag_configure("sys", foreground=MUTED)
@@ -1304,28 +1353,28 @@ def run_game_window(port: int) -> int:
 
             # 输入区
             inp = tk.Frame(root, bg=BG)
-            inp.pack(fill="x", padx=18, pady=(10, 0))
+            inp.pack(fill="x", padx=20, pady=(12, 0))
             self.entry = ttk.Entry(inp, style="Wzz.TEntry", state="disabled")
             self.entry.pack(side="left", fill="x", expand=True)
             self.entry.bind("<Return>", lambda _e: self.submit())
-            self.btn_submit = ttk.Button(inp, text="接龙", style="Wzz.TButton",
+            self.btn_submit = ttk.Button(inp, text="接龙", style="WzzAccent.TButton",
                                          command=self.submit, state="disabled")
-            self.btn_submit.pack(side="left", padx=(8, 0))
+            self.btn_submit.pack(side="left", padx=(10, 0))
 
             # 操作按钮
             ops = tk.Frame(root, bg=BG)
-            ops.pack(fill="x", padx=18, pady=8)
+            ops.pack(fill="x", padx=20, pady=10)
             self.btn_restart = ttk.Button(ops, text="重新开始", style="Wzz.TButton", command=self.restart)
             self.btn_restart.pack(side="left")
             self.btn_quit = ttk.Button(ops, text="认输 / 看提示", style="Wzz.TButton",
                                        command=self.give_up, state="disabled")
-            self.btn_quit.pack(side="left", padx=8)
+            self.btn_quit.pack(side="left", padx=10)
             ttk.Button(ops, text="关闭", style="Wzz.TButton", command=root.destroy).pack(side="right")
 
             self.status_var = tk.StringVar(value="")
-            self.status_label = tk.Label(root, textvariable=self.status_var, font=(FONT, 9),
+            self.status_label = tk.Label(root, textvariable=self.status_var, font=(FONT, 11),
                                          fg=MUTED, bg=BG, anchor="w")
-            self.status_label.pack(fill="x", padx=18, pady=(0, 10))
+            self.status_label.pack(fill="x", padx=20, pady=(0, 12))
 
             self._call("cyjl", auto_launch=True)
             root.after(150, self._bring_front)

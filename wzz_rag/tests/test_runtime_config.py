@@ -299,3 +299,231 @@ def test_pipeline_from_settings_uses_openai_provider(tmp_path, make_settings, mo
         assert isinstance(p.llm, OpenAIClient)
     finally:
         p.close()
+
+
+# -------------------- 个性化模型参数与模型列表拉取 --------------------
+
+
+def test_put_config_advanced_model_fields_and_hot_reload(make_settings):
+    client, app, created = make_client(make_settings(siliconflow_api_key="sk-sf-1234567890"))
+    with client:
+        before = len(created)
+        payload = {
+            "llm_provider": "ollama",
+            "ollama_base_url": "http://192.168.1.88:11434",  # 局域网 Ollama 允许 http
+            "ollama_model": "qwen3.5:4b",
+            "ollama_num_ctx": 16384,
+            "ollama_keep_alive": "5m",
+            "ollama_think_normalize": True,
+            "ollama_think_rewrite": True,
+            "ollama_thinking_budget": 2048,
+            "ollama_seed": -1,
+            "llm_temperature": 0.2,
+            "ollama_max_tokens_rewrite": 512,
+            "ollama_format_json": False,
+        }
+        r = client.put("/config", json=payload)
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["ollama_num_ctx"] == 16384
+        assert body["ollama_think_rewrite"] is True
+        assert body["ollama_seed"] == -1
+        assert body["llm_temperature"] == 0.2
+        assert body["ollama_format_json"] is False
+        assert body["ollama_base_url"] == "http://192.168.1.88:11434"
+        assert len(created) == before + 1  # 高级参数变更也触发流水线热更新
+
+
+def test_new_model_fields_validation_ranges(make_settings):
+    client, _, _ = make_client(make_settings())
+    with client:
+        for bad in (
+            {"llm_temperature": 3.0},
+            {"ollama_num_ctx": 128},
+            {"ollama_seed": -2},
+            {"ollama_thinking_budget": -1},
+            {"ollama_think_rewrite": "yes"},
+            {"openai_reasoning_effort": "extreme"},
+            {"ollama_base_url": "http://8.8.8.8:11434"},  # 公网明文 http 仍禁止
+        ):
+            assert client.put("/config", json=bad).status_code == 400, bad
+        ok = client.put("/config", json={"openai_reasoning_effort": "low", "ollama_seed": 0})
+        assert ok.status_code == 200
+        assert ok.json()["openai_reasoning_effort"] == "low"
+
+
+def test_post_config_models_ollama_and_openai(make_settings, monkeypatch):
+    from app.llm import OllamaClient, OpenAIClient
+
+    monkeypatch.setattr(OllamaClient, "list_models", lambda self, timeout=None: ["qwen3.5:4b", "openbmb/minicpm5-2b:latest"])
+    monkeypatch.setattr(OpenAIClient, "list_models", lambda self, timeout=None: ["deepseek-chat", "deepseek-reasoner"])
+    monkeypatch.setattr(OllamaClient, "close", lambda self: None)
+    monkeypatch.setattr(OpenAIClient, "close", lambda self: None)
+
+    client, _, _ = make_client(make_settings(siliconflow_api_key="sk-sf-123456"))
+    with client:
+        r = client.post("/config/models", json={"llm_provider": "ollama", "ollama_base_url": "http://localhost:11434"})
+        assert r.status_code == 200
+        assert r.json()["ok"] is True
+        assert "qwen3.5:4b" in r.json()["models"]
+
+        r2 = client.post("/config/models", json={"llm_provider": "openai", "openai_base_url": "https://api.deepseek.com/v1"})
+        assert r2.status_code == 200
+        assert r2.json()["models"] == ["deepseek-chat", "deepseek-reasoner"]
+
+        # 服务端不可达时不抛 500，而是返回友好 message 且不回显 Key
+        def boom(self, timeout=None):
+            raise LLMError("无法获取模型列表")
+
+        monkeypatch.setattr(OpenAIClient, "list_models", boom)
+        r3 = client.post("/config/models", json={"llm_provider": "openai", "openai_base_url": "https://api.deepseek.com/v1", "openai_api_key": "sk-secret-never-leak"})
+        assert r3.status_code == 200
+        assert r3.json()["ok"] is False
+        assert "sk-secret-never-leak" not in r3.text
+
+
+def test_settings_html_exposes_advanced_controls(make_settings):
+    client, _, _ = make_client(make_settings())
+    with client:
+        text = client.get("/settings").text
+        for kw in ("ollama_num_ctx", "ollama_think_rewrite", "ollama_thinking_budget",
+                   "llm_temperature", "openai_reasoning_effort", "/config/models", "拉取模型列表"):
+            assert kw in text
+
+
+# -------------------- 个性化模型参数与模型列表拉取 --------------------
+
+
+def test_put_config_advanced_model_fields_and_hot_reload(make_settings):
+    client, app, created = make_client(make_settings(siliconflow_api_key="sk-sf-1234567890"))
+    with client:
+        before = len(created)
+        payload = {
+            "llm_provider": "ollama",
+            "ollama_base_url": "http://192.168.1.88:11434",  # 局域网 Ollama 允许 http
+            "ollama_model": "qwen3.5:4b",
+            "ollama_num_ctx": 16384,
+            "ollama_keep_alive": "5m",
+            "ollama_think_normalize": True,
+            "ollama_think_rewrite": True,
+            "ollama_thinking_budget": 2048,
+            "ollama_seed": -1,
+            "llm_temperature": 0.2,
+            "ollama_max_tokens_rewrite": 512,
+            "ollama_format_json": False,
+        }
+        r = client.put("/config", json=payload)
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["ollama_num_ctx"] == 16384
+        assert body["ollama_think_rewrite"] is True
+        assert body["ollama_seed"] == -1
+        assert body["llm_temperature"] == 0.2
+        assert body["ollama_format_json"] is False
+        assert body["ollama_base_url"] == "http://192.168.1.88:11434"
+        assert len(created) == before + 1  # 高级参数变更也触发流水线热更新
+
+
+def test_new_model_fields_validation_ranges(make_settings):
+    client, _, _ = make_client(make_settings())
+    with client:
+        for bad in (
+            {"llm_temperature": 3.0},
+            {"ollama_num_ctx": 128},
+            {"ollama_seed": -2},
+            {"ollama_thinking_budget": -1},
+            {"ollama_think_rewrite": "yes"},
+            {"openai_reasoning_effort": "extreme"},
+            {"ollama_base_url": "http://8.8.8.8:11434"},  # 公网明文 http 仍禁止
+        ):
+            assert client.put("/config", json=bad).status_code == 400, bad
+        ok = client.put("/config", json={"openai_reasoning_effort": "low", "ollama_seed": 0})
+        assert ok.status_code == 200
+        assert ok.json()["openai_reasoning_effort"] == "low"
+
+
+def test_post_config_models_ollama_and_openai(make_settings, monkeypatch):
+    from app.llm import OllamaClient, OpenAIClient
+
+    monkeypatch.setattr(OllamaClient, "list_models", lambda self, timeout=None: ["qwen3.5:4b", "openbmb/minicpm5-2b:latest"])
+    monkeypatch.setattr(OpenAIClient, "list_models", lambda self, timeout=None: ["deepseek-chat", "deepseek-reasoner"])
+    monkeypatch.setattr(OllamaClient, "close", lambda self: None)
+    monkeypatch.setattr(OpenAIClient, "close", lambda self: None)
+
+    client, _, _ = make_client(make_settings(siliconflow_api_key="sk-sf-123456"))
+    with client:
+        r = client.post("/config/models", json={"llm_provider": "ollama", "ollama_base_url": "http://localhost:11434"})
+        assert r.status_code == 200
+        assert r.json()["ok"] is True
+        assert "qwen3.5:4b" in r.json()["models"]
+
+        r2 = client.post("/config/models", json={"llm_provider": "openai", "openai_base_url": "https://api.deepseek.com/v1"})
+        assert r2.status_code == 200
+        assert r2.json()["models"] == ["deepseek-chat", "deepseek-reasoner"]
+
+        # 服务端不可达时不抛 500，而是返回友好 message 且不回显 Key
+        def boom(self, timeout=None):
+            raise LLMError("无法获取模型列表")
+
+        monkeypatch.setattr(OpenAIClient, "list_models", boom)
+        r3 = client.post("/config/models", json={"llm_provider": "openai", "openai_base_url": "https://api.deepseek.com/v1", "openai_api_key": "sk-secret-never-leak"})
+        assert r3.status_code == 200
+        assert r3.json()["ok"] is False
+        assert "sk-secret-never-leak" not in r3.text
+
+
+def test_settings_html_exposes_advanced_controls(make_settings):
+    client, _, _ = make_client(make_settings())
+    with client:
+        text = client.get("/settings").text
+        for kw in ("ollama_num_ctx", "ollama_think_rewrite", "ollama_thinking_budget",
+                   "llm_temperature", "openai_reasoning_effort", "/config/models", "拉取模型列表"):
+            assert kw in text
+
+
+def test_openai_client_available_when_models_list_uses_alias():
+    """DeepSeek 等网关 /models 不列 deepseek-chat 别名，但对话可用，健康检查不应误报 degraded。"""
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "deepseek-v4-pro"}, {"id": "deepseek-flash"}]})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "好"}}]})
+
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    c = OpenAIClient(base_url="https://api.deepseek.com/v1", api_key="sk-test", model="deepseek-chat", client=http_client)
+    assert c.is_available() is True
+    assert c.has_model() is True
+
+
+def test_openai_client_unavailable_when_chat_also_fails():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "other"}]})
+        return httpx.Response(401, json={"error": "invalid key"})
+
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    c = OpenAIClient(base_url="https://api.deepseek.com/v1", api_key="sk-test", model="deepseek-chat", client=http_client)
+    assert c.is_available() is False
+
+
+def test_openai_client_available_when_models_list_uses_alias():
+    """DeepSeek 等网关 /models 不列 deepseek-chat 别名，但对话可用，健康检查不应误报 degraded。"""
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "deepseek-v4-pro"}, {"id": "deepseek-flash"}]})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "好"}}]})
+
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    c = OpenAIClient(base_url="https://api.deepseek.com/v1", api_key="sk-test", model="deepseek-chat", client=http_client)
+    assert c.is_available() is True
+    assert c.has_model() is True
+
+
+def test_openai_client_unavailable_when_chat_also_fails():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "other"}]})
+        return httpx.Response(401, json={"error": "invalid key"})
+
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    c = OpenAIClient(base_url="https://api.deepseek.com/v1", api_key="sk-test", model="deepseek-chat", client=http_client)
+    assert c.is_available() is False

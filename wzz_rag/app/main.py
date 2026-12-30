@@ -37,6 +37,7 @@ from app.settings_page import SETTINGS_HTML
 from app.user_config import (
     build_public_config,
     compute_index_rebuild_required,
+    list_available_models,
     validate_overrides,
     verify_connections,
 )
@@ -51,10 +52,20 @@ PIPELINE_FIELDS = {
     "ollama_num_ctx",
     "ollama_keep_alive",
     "ollama_format_json",
+    "ollama_think_normalize",
+    "ollama_think_rewrite",
+    "ollama_thinking_budget",
+    "ollama_seed",
+    "ollama_max_tokens_normalize",
+    "ollama_max_tokens_select",
+    "ollama_max_tokens_rewrite",
+    "ollama_max_tokens_fallback",
+    "llm_temperature",
     "openai_base_url",
     "openai_api_key",
     "openai_model",
     "openai_timeout",
+    "openai_reasoning_effort",
     "siliconflow_api_key",
     "siliconflow_embed_url",
     "siliconflow_embed_model",
@@ -461,6 +472,13 @@ def create_app(
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"参数无效：{exc}") from exc
         return verify_connections(temp_settings, target=target)
+
+    @app.post("/config/models")
+    async def config_models(payload: dict[str, Any] | None = Body(default=None)) -> dict[str, Any]:
+        try:
+            return list_available_models(payload or {}, app.state.settings)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/settings", response_class=HTMLResponse)
     async def settings_page() -> HTMLResponse:

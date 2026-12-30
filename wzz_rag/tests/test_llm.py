@@ -142,3 +142,97 @@ def test_is_available_false_on_error():
     client = _make_client(handler)
     assert client.is_available() is False
     assert client.has_model() is False
+
+
+def test_think_true_adds_thinking_budget_to_num_predict():
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.update(json.loads(request.content))
+        return httpx.Response(200, json={"message": {"content": '{"ok":1}', "thinking": "草稿"}})
+
+    client = _make_client(handler, thinking_budget=800)
+    out = client.chat([{"role": "user", "content": "hi"}], think=True, max_tokens=160, temperature=0.3)
+    assert out == '{"ok":1}'
+    assert captured["options"]["num_predict"] == 960
+    assert captured["options"]["temperature"] == 0.3
+    assert captured["think"] is True
+
+
+def test_think_true_empty_content_does_not_return_reasoning_trace():
+    def handler(request: httpx.Request) -> httpx.Response:
+        # 思考耗尽 num_predict 时 content 为空，不能把思考草稿当成正文返回
+        return httpx.Response(200, json={"message": {"content": "", "thinking": "让我想想这道题…"}})
+
+    client = _make_client(handler)
+    with pytest.raises(LLMError, match="思考"):
+        client.chat([{"role": "user", "content": "hi"}], think=True, max_tokens=64)
+
+
+def test_openai_reasoning_effort_sent_and_stripped_on_400():
+    from app.llm import OpenAIClient
+
+    payloads = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        payloads.append(body)
+        if "reasoning_effort" in body:
+            return httpx.Response(400, json={"error": "unsupported reasoning_effort"})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    c = OpenAIClient(
+        base_url="https://api.example.com/v1", api_key="sk-x", model="m",
+        reasoning_effort="high", client=http_client,
+    )
+    assert c.chat([{"role": "user", "content": "hi"}]) == "ok"
+    assert payloads[0]["reasoning_effort"] == "high"
+    assert "reasoning_effort" not in payloads[1]
+
+
+def test_think_true_adds_thinking_budget_to_num_predict():
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.update(json.loads(request.content))
+        return httpx.Response(200, json={"message": {"content": '{"ok":1}', "thinking": "草稿"}})
+
+    client = _make_client(handler, thinking_budget=800)
+    out = client.chat([{"role": "user", "content": "hi"}], think=True, max_tokens=160, temperature=0.3)
+    assert out == '{"ok":1}'
+    assert captured["options"]["num_predict"] == 960
+    assert captured["options"]["temperature"] == 0.3
+    assert captured["think"] is True
+
+
+def test_think_true_empty_content_does_not_return_reasoning_trace():
+    def handler(request: httpx.Request) -> httpx.Response:
+        # 思考耗尽 num_predict 时 content 为空，不能把思考草稿当成正文返回
+        return httpx.Response(200, json={"message": {"content": "", "thinking": "让我想想这道题…"}})
+
+    client = _make_client(handler)
+    with pytest.raises(LLMError, match="思考"):
+        client.chat([{"role": "user", "content": "hi"}], think=True, max_tokens=64)
+
+
+def test_openai_reasoning_effort_sent_and_stripped_on_400():
+    from app.llm import OpenAIClient
+
+    payloads = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        payloads.append(body)
+        if "reasoning_effort" in body:
+            return httpx.Response(400, json={"error": "unsupported reasoning_effort"})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    c = OpenAIClient(
+        base_url="https://api.example.com/v1", api_key="sk-x", model="m",
+        reasoning_effort="high", client=http_client,
+    )
+    assert c.chat([{"role": "user", "content": "hi"}]) == "ok"
+    assert payloads[0]["reasoning_effort"] == "high"
+    assert "reasoning_effort" not in payloads[1]

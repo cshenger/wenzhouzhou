@@ -23,6 +23,17 @@ foreach ($icon in $iconCandidates) {
         break
     }
 }
+# 成语接龙窗口内嵌 Logo（PNG 透明底）
+$logoCandidates = @(
+    (Join-Path $src "logo.png"),
+    (Join-Path $src "..\images\logo.png")
+)
+foreach ($logo in $logoCandidates) {
+    if ($logo -and (Test-Path $logo)) {
+        Copy-Item $logo (Join-Path $dst "logo.png") -Force
+        break
+    }
+}
 
 # 查找 wzz_rag 目录
 $ragCandidates = @()

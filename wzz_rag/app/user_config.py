@@ -21,9 +21,21 @@ EDITABLE_FIELDS: set[str] = {
     "ollama_model",
     "ollama_keep_alive",
     "ollama_timeout",
+    "ollama_num_ctx",
+    "ollama_think_normalize",
+    "ollama_think_rewrite",
+    "ollama_format_json",
+    "ollama_thinking_budget",
+    "ollama_seed",
+    "ollama_max_tokens_normalize",
+    "ollama_max_tokens_select",
+    "ollama_max_tokens_rewrite",
+    "ollama_max_tokens_fallback",
     "openai_base_url",
     "openai_model",
     "openai_timeout",
+    "openai_reasoning_effort",
+    "llm_temperature",
     "siliconflow_embed_url",
     "siliconflow_embed_model",
     "embed_dimension",
@@ -38,18 +50,34 @@ EDITABLE_FIELDS: set[str] = {
     "allow_selected_text_replace",
 }
 
+BOOL_FIELDS: set[str] = {
+    "translate_enabled",
+    "allow_selected_text_replace",
+    "ollama_think_normalize",
+    "ollama_think_rewrite",
+    "ollama_format_json",
+}
+
 SECRET_FIELDS: set[str] = {"siliconflow_api_key", "openai_api_key"}
 
 INT_RANGES: dict[str, tuple[int, int]] = {
     "server_port": (1024, 65535),
     "rewrite_timeout_ms": (3000, 15000),
     "embed_dimension": (64, 8192),
+    "ollama_num_ctx": (512, 131072),
+    "ollama_thinking_budget": (0, 32768),
+    "ollama_seed": (-1, 2147483647),
+    "ollama_max_tokens_normalize": (16, 8192),
+    "ollama_max_tokens_select": (16, 8192),
+    "ollama_max_tokens_rewrite": (32, 32768),
+    "ollama_max_tokens_fallback": (32, 32768),
 }
 
 FLOAT_RANGES: dict[str, tuple[float, float]] = {
     "ollama_timeout": (5.0, 300.0),
     "openai_timeout": (5.0, 300.0),
     "embed_timeout": (3.0, 60.0),
+    "llm_temperature": (0.0, 2.0),
 }
 
 STR_LIMITS: dict[str, int] = {
@@ -91,6 +119,46 @@ def validate_service_url(url: str, field_name: str = "URL") -> str:
         f"{field_name} 仅允许 https:// 地址或本机 http://localhost / http://127.0.0.1，"
         "禁止通过局域网明文 HTTP 传输 API Key"
     )
+
+
+def validate_ollama_url(url: str) -> str:
+    """Ollama 地址校验：允许 https、本机 http 以及局域网内网 IP http。
+
+    OllamaClient 请求不携带 API Key，局域网自建 Ollama（如另一台台式机/服务器
+    http://192.168.x.x:11434）属于常见用法，不应误拦截；公网明文 http 仍禁止。
+    """
+    s = (url or "").strip()
+    if not s:
+        raise ValueError("ollama_base_url 不能为空")
+    parsed = urlparse(s)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme == "https" and host:
+        return s
+    if parsed.scheme == "http" and (
+        host in {"localhost", "::1"}
+        or host.startswith("127.")
+        or host.startswith("10.")
+        or host.startswith("192.168.")
+        or host.endswith(".local")
+        or host.startswith("169.254.")
+        or _is_private_172(host)
+    ):
+        return s
+    raise ValueError(
+        "ollama_base_url 仅允许 https:// 地址、本机 http://localhost / 127.0.0.1 "
+        "或局域网内网地址（如 http://192.168.x.x:11434）"
+    )
+
+
+def _is_private_172(host: str) -> bool:
+    if not host.startswith("172."):
+        return False
+    parts = host.split(".")
+    try:
+        second = int(parts[1])
+    except (IndexError, ValueError):
+        return False
+    return 16 <= second <= 31
 
 
 def validate_overrides(
@@ -144,13 +212,17 @@ def validate_overrides(
             if not lo <= fv <= hi:
                 raise ValueError(f"{key} 必须在 {lo}~{hi} 之间")
             cleaned[key] = fv
-        elif key in {"translate_enabled", "allow_selected_text_replace"}:
+        elif key in BOOL_FIELDS:
             if not isinstance(value, bool):
                 raise ValueError(f"{key} 必须是布尔值")
             cleaned[key] = value
         elif key == "llm_provider":
             if not isinstance(value, str) or value.strip().lower() not in {"ollama", "openai"}:
                 raise ValueError("llm_provider 只能是 ollama 或 openai")
+            cleaned[key] = value.strip().lower()
+        elif key == "openai_reasoning_effort":
+            if not isinstance(value, str) or value.strip().lower() not in {"", "low", "medium", "high"}:
+                raise ValueError("openai_reasoning_effort 只能是空、low、medium 或 high")
             cleaned[key] = value.strip().lower()
         else:
             if not isinstance(value, str):
@@ -159,9 +231,11 @@ def validate_overrides(
             limit = STR_LIMITS.get(key, 120)
             if len(s) > limit:
                 raise ValueError(f"{key} 长度不能超过 {limit} 字符")
-            if key in URL_FIELDS and s:
+            if key == "ollama_base_url" and s:
+                s = validate_ollama_url(s)
+            elif key in URL_FIELDS and s:
                 s = validate_service_url(s, key)
-            if key in {"ollama_model", "loading_style", "hotkey_toggle", "hotkey_game"} and not s:
+            if key in {"ollama_base_url", "ollama_model", "loading_style", "hotkey_toggle", "hotkey_game"} and not s:
                 raise ValueError(f"{key} 不能为空")
             cleaned[key] = s
 
@@ -175,6 +249,9 @@ def validate_overrides(
         if not openai_url or not openai_model:
             raise ValueError("选择 OpenAI 兼容 API 时，必须填写 API Base URL 和模型名")
         validate_service_url(openai_url, "openai_base_url")
+    elif provider == "ollama":
+        ollama_url = str(merged.get("ollama_base_url", "http://localhost:11434")).strip()
+        validate_ollama_url(ollama_url)
 
     # 修改 Embedding 模型或维度时，持久化「需重建索引」标记
     return cleaned, meta
@@ -240,9 +317,21 @@ def build_public_config(
             "ollama_model": settings.ollama_model,
             "ollama_keep_alive": settings.ollama_keep_alive,
             "ollama_timeout": settings.ollama_timeout,
+            "ollama_num_ctx": settings.ollama_num_ctx,
+            "ollama_think_normalize": settings.ollama_think_normalize,
+            "ollama_think_rewrite": settings.ollama_think_rewrite,
+            "ollama_format_json": settings.ollama_format_json,
+            "ollama_thinking_budget": settings.ollama_thinking_budget,
+            "ollama_seed": settings.ollama_seed,
+            "ollama_max_tokens_normalize": settings.ollama_max_tokens_normalize,
+            "ollama_max_tokens_select": settings.ollama_max_tokens_select,
+            "ollama_max_tokens_rewrite": settings.ollama_max_tokens_rewrite,
+            "ollama_max_tokens_fallback": settings.ollama_max_tokens_fallback,
+            "llm_temperature": settings.llm_temperature,
             "openai_base_url": settings.openai_base_url,
             "openai_model": settings.openai_model,
             "openai_timeout": settings.openai_timeout,
+            "openai_reasoning_effort": settings.openai_reasoning_effort,
             "has_api_key": bool(openai_key.strip()),
             "api_key_masked": mask_secret(openai_key),
         },
@@ -252,9 +341,21 @@ def build_public_config(
         "ollama_model": settings.ollama_model,
         "ollama_keep_alive": settings.ollama_keep_alive,
         "ollama_timeout": settings.ollama_timeout,
+        "ollama_num_ctx": settings.ollama_num_ctx,
+        "ollama_think_normalize": settings.ollama_think_normalize,
+        "ollama_think_rewrite": settings.ollama_think_rewrite,
+        "ollama_format_json": settings.ollama_format_json,
+        "ollama_thinking_budget": settings.ollama_thinking_budget,
+        "ollama_seed": settings.ollama_seed,
+        "ollama_max_tokens_normalize": settings.ollama_max_tokens_normalize,
+        "ollama_max_tokens_select": settings.ollama_max_tokens_select,
+        "ollama_max_tokens_rewrite": settings.ollama_max_tokens_rewrite,
+        "ollama_max_tokens_fallback": settings.ollama_max_tokens_fallback,
+        "llm_temperature": settings.llm_temperature,
         "openai_base_url": settings.openai_base_url,
         "openai_model": settings.openai_model,
         "openai_timeout": settings.openai_timeout,
+        "openai_reasoning_effort": settings.openai_reasoning_effort,
         "has_openai_api_key": bool(openai_key.strip()),
         "openai_api_key_masked": mask_secret(openai_key),
         "siliconflow_embed_url": settings.siliconflow_embed_url,
@@ -270,6 +371,62 @@ def build_public_config(
         "loading_style": settings.loading_style,
         "allow_selected_text_replace": settings.allow_selected_text_replace,
     }
+
+
+def list_available_models(
+    data: dict[str, Any], settings: Settings
+) -> dict[str, Any]:
+    """根据设置页当前未保存的地址/Key 拉取候选生成模型列表（用于下拉选择，不落盘）。"""
+    if not isinstance(data, dict):
+        raise ValueError("请求体必须是 JSON 对象")
+    provider = str(data.get("llm_provider") or settings.llm_provider).strip().lower()
+    if provider not in {"ollama", "openai"}:
+        raise ValueError("llm_provider 只能是 ollama 或 openai")
+
+    client: Any = None
+    try:
+        if provider == "ollama":
+            url = str(data.get("ollama_base_url") or settings.ollama_base_url).strip()
+            validate_ollama_url(url)
+            client = OllamaClient(base_url=url, model="probe", timeout=12.0)
+            names = client.list_models(timeout=10.0)
+            names = sorted(set(names))
+            return {
+                "ok": True,
+                "provider": provider,
+                "models": names,
+                "message": (
+                    f"找到 {len(names)} 个已安装模型，可在模型名输入框下拉选择"
+                    if names
+                    else "Ollama 服务可达，但当前没有已拉取的模型，可先用 ollama pull 拉取"
+                ),
+            }
+        url = str(data.get("openai_base_url") or settings.openai_base_url).strip()
+        validate_service_url(url, "openai_base_url")
+        key = str(data.get("openai_api_key") or "").strip() or settings.openai_api_key
+        client = OpenAIClient(base_url=url, api_key=key, model="probe", timeout=20.0)
+        names = sorted(set(client.list_models(timeout=15.0)))
+        return {
+            "ok": True,
+            "provider": provider,
+            "models": names,
+            "message": (
+                f"获取到 {len(names)} 个模型，可在模型名输入框下拉选择"
+                if names
+                else "接口未返回模型列表（部分网关不开放 /models），请手动填写模型名"
+            ),
+        }
+    except ValueError:
+        raise
+    except Exception as exc:
+        # 异常消息不含 Key（llm.py 与 embedding.py 的异常已保证不回显 Key）
+        return {"ok": False, "provider": provider, "models": [], "message": str(exc) or type(exc).__name__}
+    finally:
+        if client is not None:
+            try:
+                client.close()
+            except Exception:  # pragma: no cover
+                pass
 
 
 def verify_connections(settings: Settings, target: str = "all") -> dict[str, Any]:

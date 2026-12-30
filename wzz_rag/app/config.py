@@ -67,6 +67,10 @@ class Settings(BaseModel):
     ollama_max_tokens_fallback: int = Field(default=128, ge=32)
     # 模型驻留时长（Ollama 默认 5m；间隔使用会重新加载模型，约 1.7s）
     ollama_keep_alive: str = "30m"
+    # 开启思考模式时额外追加给 num_predict 的思考 token 预算，避免思考耗尽额度导致正文为空
+    ollama_thinking_budget: int = Field(default=1024, ge=0, le=32768)
+    # 随机种子：默认 42 保证可复现；-1 表示不固定种子（每次随机）
+    ollama_seed: int = Field(default=42, ge=-1, le=2147483647)
 
     # ---------- 检索 ----------
     top_k: int = Field(default=10, ge=1, le=100)
@@ -74,10 +78,14 @@ class Settings(BaseModel):
 
     # ---------- 生成模型提供方与 OpenAI 兼容 API ----------
     llm_provider: str = Field(default="ollama")  # ollama | openai
+    # 采样温度（Ollama 与 OpenAI 兼容接口共用）：0 最稳定，调大更发散但可能选词漂移
+    llm_temperature: float = Field(default=0.0, ge=0.0, le=2.0)
     openai_base_url: str = Field(default="")
     openai_api_key: str = Field(default="", repr=False)
     openai_model: str = Field(default="")
     openai_timeout: float = Field(default=60.0, gt=0)
+    # OpenAI 兼容推理强度（reasoning_effort）：空=服务端默认 / low / medium / high
+    openai_reasoning_effort: str = Field(default="")
 
     # ---------- 输入法行为与服务端口（用户设置页可改，存 %LOCALAPPDATA%\wzz_rag\settings.json） ----------
     server_port: int = Field(default=8765, ge=1024, le=65535)
@@ -99,6 +107,14 @@ class Settings(BaseModel):
         v = (v or "ollama").strip().lower()
         if v not in {"ollama", "openai"}:
             raise ValueError("llm_provider 只能是 ollama 或 openai")
+        return v
+
+    @field_validator("openai_reasoning_effort")
+    @classmethod
+    def _valid_reasoning_effort(cls, v: str) -> str:
+        v = (v or "").strip().lower()
+        if v not in {"", "low", "medium", "high"}:
+            raise ValueError("openai_reasoning_effort 只能是空、low、medium 或 high")
         return v
 
     @field_validator("log_level")

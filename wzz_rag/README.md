@@ -343,7 +343,16 @@ curl.exe -X POST http://127.0.0.1:8000/game -H "Content-Type: application/json; 
 | `OLLAMA_MAX_TOKENS_SELECT` | `48` | 选词（只输出编号）`num_predict` |
 | `OLLAMA_MAX_TOKENS_REWRITE` | `160` | 指定成语改写 `num_predict`（正常输出约 25~35 token；限制上限防长尾） |
 | `OLLAMA_MAX_TOKENS_FALLBACK` | `128` | 回退 `num_predict` |
-| `OLLAMA_KEEP_ALIVE` | `30m` | 模型驻留时长（Ollama 默认 5 分钟无请求就卸载，下次调用需重新加载 ~1.7s） |
+| `OLLAMA_KEEP_ALIVE` | `30m` | 模型驻留时长（`-1` 常驻，`0` 用完即卸；大模型显存紧张可设 `5m`） |
+| `OLLAMA_THINKING_BUDGET` | `1024` | 开启 think 时额外叠加的 `num_predict` 思考预算（防思考耗尽额度导致正文为空） |
+| `OLLAMA_SEED` | `42` | Ollama 随机种子（`-1` 表示不固定种子） |
+| `LLM_TEMPERATURE` | `0.0` | 采样温度（Ollama 与 OpenAI 兼容接口共用，0~2） |
+| `LLM_PROVIDER` | `ollama` | 生成模型提供方：`ollama` 或 `openai` |
+| `OPENAI_BASE_URL` / `OPENAI_MODEL` | 空 | OpenAI 兼容 API 地址与模型名 |
+| `OPENAI_TIMEOUT` | `60` | OpenAI 兼容接口超时（秒） |
+| `OPENAI_REASONING_EFFORT` | 空 | 可选推理强度 `low`/`medium`/`high`（不支持时遇 400 自动去掉重试） |
+
+> 以上参数均可在设置页 `GET /settings` 图形化修改并热更新（也可通过 `PUT /config` 增量修改）。设置页支持平台预设、`POST /config/models` 拉取 Ollama / OpenAI 兼容服务的模型列表下拉选择；Ollama 地址额外允许局域网内网 HTTP（如 `http://192.168.x.x:11434`，Ollama 请求不携带 API Key），OpenAI 远程地址仍强制 `https://`（或本机回环 HTTP）。
 | `TOP_K` | `10` | 每路召回数量 |
 | `MAX_CANDIDATES` | `15` | 合并后送入 prompt 的候选上限 |
 | `WORD_SET_PATH` | `./index/word_set.json` | 合法词表 |

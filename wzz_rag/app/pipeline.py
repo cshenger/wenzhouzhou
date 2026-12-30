@@ -224,6 +224,7 @@ class RewritePipeline:
                 model=settings.openai_model,
                 timeout=settings.openai_timeout,
                 format_json=settings.ollama_format_json,
+                reasoning_effort=settings.openai_reasoning_effort,
             )
         else:
             llm = OllamaClient(
@@ -234,7 +235,9 @@ class RewritePipeline:
                 think_rewrite=settings.ollama_think_rewrite,
                 think_normalize=settings.ollama_think_normalize,
                 format_json=settings.ollama_format_json,
+                seed=None if settings.ollama_seed < 0 else settings.ollama_seed,
                 keep_alive=settings.ollama_keep_alive,
+                thinking_budget=settings.ollama_thinking_budget,
             )
         logger.info(
             "Pipeline 初始化完成：collection={} indexed={} word_set={}",
@@ -458,7 +461,7 @@ class RewritePipeline:
                 messages,
                 think=self.settings.ollama_think_normalize,
                 max_tokens=self.settings.ollama_max_tokens_normalize,
-                temperature=0.0,
+                temperature=self.settings.llm_temperature,
                 format_json=False,
             )
         except LLMError as exc:
@@ -550,7 +553,7 @@ class RewritePipeline:
                     messages,
                     think=self.settings.ollama_think_rewrite,
                     max_tokens=self.settings.ollama_max_tokens_select,
-                    temperature=0.0,
+                    temperature=self.settings.llm_temperature,
                     format_json=self.settings.ollama_format_json,
                 )
             except LLMError as exc:
@@ -590,7 +593,7 @@ class RewritePipeline:
                     messages,
                     think=self.settings.ollama_think_rewrite,
                     max_tokens=self.settings.ollama_max_tokens_rewrite,
-                    temperature=0.0,
+                    temperature=self.settings.llm_temperature,
                     format_json=self.settings.ollama_format_json,
                 )
             except LLMError as exc:
@@ -642,7 +645,7 @@ class RewritePipeline:
                     messages,
                     think=False,
                     max_tokens=self.settings.ollama_max_tokens_fallback,
-                    temperature=0.0,
+                    temperature=self.settings.llm_temperature,
                     format_json=self.settings.ollama_format_json,
                 )
             except LLMError as exc:

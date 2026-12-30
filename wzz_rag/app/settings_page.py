@@ -14,7 +14,7 @@ SETTINGS_HTML = r"""<!DOCTYPE html>
   header { background:#1a365d; color:#fff; padding:18px 28px; display:flex; align-items:baseline; gap:14px; }
   header h1 { margin:0; font-size:20px; }
   header span { font-size:13px; opacity:.85; }
-  main { max-width:920px; margin:22px auto 0; padding:0 16px 130px; }
+  main { max-width:960px; margin:22px auto 0; padding:0 16px 130px; }
   .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:20px 22px; margin-bottom:18px; box-shadow:0 1px 3px rgba(0,0,0,.04); }
   .card h2 { margin:0 0 14px; font-size:16px; color:#2d3748; border-left:4px solid var(--primary); padding-left:10px; }
   .grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 20px; }
@@ -28,9 +28,9 @@ SETTINGS_HTML = r"""<!DOCTYPE html>
   .btn:hover { opacity:.92; }
   .btn.secondary { background:#edf2f7; color:#2d3748; border:1px solid #cbd5e0; }
   .btn.warn { background:#c05621; }
-  .btn.small { padding:5px 10px; font-size:12px; }
+  .btn.small { padding:7px 12px; font-size:13px; white-space:nowrap; }
   .btn:disabled { opacity:.55; cursor:wait; }
-  .hint { font-size:12px; color:var(--muted); margin-top:4px; }
+  .hint { font-size:12px; color:var(--muted); margin-top:4px; line-height:1.6; }
   .notice { padding:12px 14px; border-radius:8px; font-size:13px; margin-bottom:14px; }
   .notice.info { background:#ebf8ff; border:1px solid #90cdf4; color:#2b6cb0; }
   .notice.privacy { background:#fffaf0; border:1px solid #fbd38d; color:#9c4221; margin-top:10px; }
@@ -48,7 +48,12 @@ SETTINGS_HTML = r"""<!DOCTYPE html>
   #toast { font-size:14px; font-weight:600; }
   #healthBox { font-size:13px; color:#4a5568; background:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:10px 12px; margin-bottom:12px; white-space:pre-wrap; }
   code { background:#edf2f7; padding:1px 5px; border-radius:4px; font-size:12px; }
-  @media (max-width:640px){ .grid{grid-template-columns:1fr;} }
+  details.adv { grid-column:1 / -1; border:1px solid #e2e8f0; border-radius:8px; background:#f8fafc; padding:10px 14px; }
+  details.adv summary { cursor:pointer; font-size:14px; font-weight:600; color:#2d3748; outline:none; }
+  details.adv .adv-body { margin-top:12px; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 20px; }
+  .preset-box { background:#f0f7ff; border:1px solid #bfdbfe; border-radius:8px; padding:12px 14px; margin-bottom:14px; }
+  .sub-title { font-size:13px; font-weight:600; color:#2d3748; margin:4px 0 0; }
+  @media (max-width:640px){ .grid, details.adv .adv-body { grid-template-columns:1fr; } }
 </style>
 </head>
 <body>
@@ -60,7 +65,7 @@ SETTINGS_HTML = r"""<!DOCTYPE html>
   <div id="wizard" class="card hidden">
     <h2>首次安装初始化向导</h2>
     <div class="notice info">只需三步即可开始使用：<br>
-      ① 确认生成模型（默认本地 Ollama + <code>openbmb/minicpm5-2b</code>，无需 Key）；<br>
+      ① 确认生成模型（默认本地 Ollama，也可选已安装的大模型或切换在线 API）；<br>
       ② 在下方第 2 组填入 <b>SiliconFlow API Key</b>（用于成语向量检索，必填）；<br>
       ③ 点击「测试连接」确认两项均通过后，点击底部「保存设置」。完成后本引导将自动收起。</div>
     <div id="wizardProgress" class="status-line">正在读取配置…</div>
@@ -69,34 +74,131 @@ SETTINGS_HTML = r"""<!DOCTYPE html>
   <div id="topNotice" class="notice hidden"></div>
 
   <div class="card">
-    <h2>1. 生成模型（大模型 API / Key）</h2>
+    <h2>1. 生成模型（本地 Ollama 任意规模模型 / 在线大模型 API）</h2>
+
+    <div class="preset-box">
+      <div class="row" style="align-items:flex-end;">
+        <label class="field" style="flex:1; min-width:260px;">常用配置预设（仅填入表单，确认后需点底部「保存设置」才生效）
+          <select id="modelPreset">
+            <option value="">手动配置 / 保持当前选择</option>
+            <option value="ollama_local">本地 Ollama（使用本机已安装模型）</option>
+            <option value="deepseek">DeepSeek 官方 API（deepseek-chat）</option>
+            <option value="moonshot">月之暗面 Kimi（moonshot-v1-8k）</option>
+            <option value="dashscope">阿里通义千问 DashScope（qwen-plus）</option>
+            <option value="zhipu">智谱 BigModel（glm-4-flash）</option>
+            <option value="siliconflow_llm">硅基流动 SiliconFlow（在线开源大模型）</option>
+            <option value="openai">OpenAI 官方（gpt-4o-mini）</option>
+            <option value="openrouter">OpenRouter 聚合平台</option>
+            <option value="lmstudio">本地 LM Studio（OpenAI 兼容）</option>
+          </select>
+        </label>
+      </div>
+      <div class="hint" id="presetHint">电脑配置较好时可在 Ollama 模型名下拉选择 7B / 14B / 32B 等更大模型；切换不同服务商直接选预设。</div>
+    </div>
+
     <div class="grid">
-      <label class="field">提供方
+      <label class="field full">提供方
         <select id="llm_provider">
-          <option value="ollama">Ollama（本地，默认，无需 Key）</option>
-          <option value="openai">OpenAI 兼容 API（远程）</option>
+          <option value="ollama">Ollama（本地 / 局域网自建服务，无需 API Key）</option>
+          <option value="openai">OpenAI 兼容 API（DeepSeek / Kimi / 通义 / OpenAI / vLLM 等）</option>
         </select>
       </label>
-      <div></div>
+
       <div id="ollamaGroup" class="grid" style="grid-column:1 / -1;">
-        <label class="field">Ollama Base URL<input type="text" id="ollama_base_url"></label>
-        <label class="field">Ollama 模型名<input type="text" id="ollama_model"></label>
-        <label class="field">keep_alive（模型驻留时长）<input type="text" id="ollama_keep_alive"></label>
-        <label class="field">Ollama 超时（秒）<input type="number" id="ollama_timeout" min="5" max="300" step="1"></label>
+        <label class="field full">Ollama Base URL（支持本机或局域网内网地址）
+          <input type="text" id="ollama_base_url" placeholder="http://localhost:11434">
+          <span class="hint">本机默认 http://localhost:11434；也可用另一台电脑的 Ollama，如 http://192.168.1.100:11434（需对方设置 OLLAMA_HOST=0.0.0.0）。</span>
+        </label>
+        <label class="field full">Ollama 模型名（可手动输入，也可点右侧按钮拉取本机已装模型后下拉选择）
+          <div class="key-wrap">
+            <input type="text" id="ollama_model" list="ollamaModelDatalist" placeholder="如 openbmb/minicpm5-2b、qwen3.5:4b、qwen3:14b" style="flex:1">
+            <datalist id="ollamaModelDatalist"></datalist>
+            <button type="button" class="btn small secondary" id="btnFetchOllamaModels">拉取模型列表</button>
+          </div>
+        </label>
+        <label class="field">keep_alive（模型驻留显存/内存时长）
+          <input type="text" id="ollama_keep_alive" list="keepAliveDatalist" placeholder="30m">
+          <datalist id="keepAliveDatalist">
+            <option value="-1">常驻不卸载（内存/显存充足时最快）</option>
+            <option value="30m">30 分钟无请求后卸载</option>
+            <option value="10m">10 分钟无请求后卸载</option>
+            <option value="5m">5 分钟无请求后卸载（大模型推荐）</option>
+            <option value="0">每次用完立即卸载（最省显存，下次加载慢）</option>
+          </datalist>
+          <span class="hint">本地大模型占显存高：选 <code>5m</code> 或 <code>0</code> 避免长时间占着显卡影响游戏/其它软件；小模型可填 <code>-1</code> 常驻。</span>
+        </label>
+        <label class="field">Ollama 超时（秒，大模型冷启动较慢可调大）<input type="number" id="ollama_timeout" min="5" max="300" step="1"></label>
+        <label class="field full">上下文窗口 num_ctx（token 数）<input type="number" id="ollama_num_ctx" min="512" max="131072" step="1024"></label>
+        <div class="hint" style="grid-column:1 / -1; margin-top:-6px;">选词候选约需 2000~3500 token，建议 4096 或 8192。调大 num_ctx 会增加显存占用；14B/32B 等大模型显存紧张时不建议盲目拉到 32K。</div>
+
+        <details class="adv">
+          <summary>Ollama 高级参数（思考模式 / JSON 格式 / 随机种子 / 思考预算）</summary>
+          <div class="adv-body">
+            <label class="check"><input type="checkbox" id="ollama_think_normalize"> 归一化阶段开启思考（think_normalize）</label>
+            <label class="check"><input type="checkbox" id="ollama_think_rewrite"> 选词与改写阶段开启思考（think_rewrite）</label>
+            <label class="check"><input type="checkbox" id="ollama_format_json"> 强制 JSON 输出格式（推荐开启）</label>
+            <label class="field">随机种子 seed（-1 表示随机，不固定）
+              <input type="number" id="ollama_seed" min="-1" max="2147483647" step="1">
+            </label>
+            <label class="field full">思考额外 token 预算（ollama_thinking_budget）
+              <input type="number" id="ollama_thinking_budget" min="0" max="32768" step="128">
+              <span class="hint">开启思考后，模型会先输出思维链再给答案，思考过程本身消耗 token。此预算会叠加在各阶段最大输出 token 之上（默认 1024），防止思考完没额度输出正文。思考模型（如 qwen3.5、deepseek-r1 蒸馏版）建议按需勾选上面思考开关；非思考模型保持关闭速度更快。</span>
+            </label>
+          </div>
+        </details>
       </div>
+
       <div id="openaiGroup" class="grid hidden" style="grid-column:1 / -1;">
-        <label class="field">API Base URL（如 https://api.siliconflow.cn/v1）<input type="text" id="openai_base_url" placeholder="https://..."></label>
-        <label class="field">模型名<input type="text" id="openai_model" placeholder="如 deepseek-chat"></label>
-        <label class="field full">API Key（留空表示保持已存 Key 不变）
+        <label class="field full">API Base URL（填到 /v1 即可，也兼容完整 /chat/completions 地址）
+          <input type="text" id="openai_base_url" placeholder="https://api.deepseek.com/v1">
+        </label>
+        <label class="field full">模型名（可手动输入，也可点右侧拉取该服务商可用模型）
+          <div class="key-wrap">
+            <input type="text" id="openai_model" list="openaiModelDatalist" placeholder="如 deepseek-chat、qwen-plus、glm-4-flash" style="flex:1">
+            <datalist id="openaiModelDatalist"></datalist>
+            <button type="button" class="btn small secondary" id="btnFetchOpenaiModels">拉取模型列表</button>
+          </div>
+        </label>
+        <label class="field full">API Key（留空表示保持已存 Key 不变；本地无鉴权服务如 vLLM 可填任意非空占位）
           <div class="key-wrap">
             <input type="password" id="openai_api_key" autocomplete="new-password" placeholder="输入 API Key">
             <button type="button" class="btn small secondary" data-toggle-pw="openai_api_key">显示</button>
           </div>
         </label>
         <label class="field">OpenAI 兼容超时（秒）<input type="number" id="openai_timeout" min="5" max="300" step="1"></label>
+        <label class="field">推理强度 reasoning_effort（可选）
+          <select id="openai_reasoning_effort">
+            <option value="">默认（不发送该参数）</option>
+            <option value="low">low（低，更快）</option>
+            <option value="medium">medium（中）</option>
+            <option value="high">high（高，更慢但更深入）</option>
+          </select>
+          <span class="hint">仅部分推理模型支持；若服务端不支持会自动去掉该参数重试。OpenAI 地址仅允许 https:// 或本机 http。</span>
+        </label>
       </div>
+
+      <details class="adv">
+        <summary>通用采样与输出长度参数（Ollama 与在线 API 通用，一般保持默认即可）</summary>
+        <div class="adv-body">
+          <label class="field">采样温度 temperature（0~2，默认 0 最稳）
+            <input type="number" id="llm_temperature" min="0" max="2" step="0.1">
+            <span class="hint">调大（如 0.3~0.7）措辞更活泼，但成语选择与人称稳定性可能下降。</span>
+          </label>
+          <div></div>
+          <label class="field">归一化最大输出 token<input type="number" id="ollama_max_tokens_normalize" min="16" max="8192" step="16"></label>
+          <label class="field">选词最大输出 token<input type="number" id="ollama_max_tokens_select" min="16" max="8192" step="16"></label>
+          <label class="field">成语改写最大输出 token<input type="number" id="ollama_max_tokens_rewrite" min="32" max="32768" step="16"></label>
+          <label class="field">回退改写最大输出 token<input type="number" id="ollama_max_tokens_fallback" min="32" max="32768" step="32"></label>
+          <div class="hint" style="grid-column:1 / -1;">说明：若使用线上推理模型（如 DeepSeek-R1）且思考过程计入 max_tokens，导致返回空内容或改写被截断，可适当调大改写/选词 token 上限，或选择支持关闭思考的模型。</div>
+        </div>
+      </details>
     </div>
-    <div id="privacyNotice" class="notice privacy">隐私提示：选择远程 API 后，待改写的中文文本将发送到你填写的服务地址；本地 Ollama 不会外传文本。</div>
+    <div class="status-line" id="modelListMsg"></div>
+    <div class="row" style="margin-top:10px;">
+      <button type="button" class="btn secondary" id="btnQuickVerifyLlm">测试当前生成模型连接</button>
+      <span class="hint">测试使用上方当前填写的参数（无需先保存），确认通过后再点底部「保存设置」。</span>
+    </div>
+    <div id="privacyNotice" class="notice privacy">隐私提示：选择远程 API 后，待改写的中文文本将发送到你填写的服务地址。</div>
   </div>
 
   <div class="card">
@@ -163,6 +265,27 @@ let wizardDismissed = false;
 
 const $ = (id) => document.getElementById(id);
 
+const PRESETS = {
+  ollama_local: {provider: "ollama", ollama_base_url: "http://localhost:11434",
+    hint: "已切到本地 Ollama。点「拉取模型列表」可看到你本机已安装的所有模型（含 7B/14B/32B 等大模型），直接下拉选择即可。"},
+  deepseek: {provider: "openai", openai_base_url: "https://api.deepseek.com/v1", openai_model: "deepseek-chat",
+    hint: "填入 DeepSeek 官方 API Key 后点「拉取模型列表」或「测试当前生成模型连接」，确认通过后保存。DeepSeek-Reasoner 属推理模型，建议保持下方思考类附加参数谨慎使用并适当调大改写 token。"},
+  moonshot: {provider: "openai", openai_base_url: "https://api.moonshot.cn/v1", openai_model: "moonshot-v1-8k",
+    hint: "已填入月之暗面 Kimi 地址，填入 API Key 后可点「拉取模型列表」选择其它 Kimi 模型。"},
+  dashscope: {provider: "openai", openai_base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1", openai_model: "qwen-plus",
+    hint: "已填入阿里云百炼（通义千问）OpenAI 兼容地址，填入 API Key 后可拉取列表选择 qwen-max / qwen-turbo 等。"},
+  zhipu: {provider: "openai", openai_base_url: "https://open.bigmodel.cn/api/paas/v4", openai_model: "glm-4-flash",
+    hint: "已填入智谱 BigModel 地址，填入 API Key 后可选择其它 GLM 模型。"},
+  siliconflow_llm: {provider: "openai", openai_base_url: "https://api.siliconflow.cn/v1", openai_model: "Qwen/Qwen2.5-7B-Instruct",
+    hint: "已填入硅基流动在线大模型地址（可复用下方 SiliconFlow 的 Key 填入上方 API Key，或换其它 Key）。模型名可点「拉取模型列表」选择，如 DeepSeek-V3 等。"},
+  openai: {provider: "openai", openai_base_url: "https://api.openai.com/v1", openai_model: "gpt-4o-mini",
+    hint: "已填入 OpenAI 官方地址，填入 API Key 后可点「拉取模型列表」选择模型。"},
+  openrouter: {provider: "openai", openai_base_url: "https://openrouter.ai/api/v1", openai_model: "",
+    hint: "已填入 OpenRouter 地址。先填 API Key，再点「拉取模型列表」从数百个在线模型中挑选（模型 ID 形如 anthropic/claude-... 或 deepseek/...）。"},
+  lmstudio: {provider: "openai", openai_base_url: "http://localhost:1234/v1", openai_model: "",
+    hint: "已填入本地 LM Studio 默认地址（仅限本机 http://localhost / 127.0.0.1）。请先在 LM Studio 里启动 Local Server，再点「拉取模型列表」。"},
+};
+
 function toast(msg, ok = true) {
   const el = $("toast");
   el.textContent = msg;
@@ -174,6 +297,7 @@ function showTop(msg, kind = "info") {
   const el = $("topNotice");
   el.className = "notice " + kind;
   el.innerHTML = msg;
+  el.classList.remove("hidden");
 }
 
 function esc(s) {
@@ -185,11 +309,30 @@ function setBadge(elId, ok, text) {
   el.innerHTML = '<span class="badge ' + (ok ? 'ok' : 'bad') + '">' + (ok ? '正常' : '失败') + '</span> ' + esc(text);
 }
 
+function setModelMsg(msg, ok = true) {
+  const el = $("modelListMsg");
+  el.innerHTML = (ok ? '<span class="badge ok">提示</span> ' : '<span class="badge bad">注意</span> ') + esc(msg);
+  el.style.color = ok ? "#276749" : "#c53030";
+}
+
 function syncProviderUI() {
   const p = $("llm_provider").value;
   $("ollamaGroup").classList.toggle("hidden", p !== "ollama");
   $("openaiGroup").classList.toggle("hidden", p !== "openai");
-  $("privacyNotice").style.display = "block";
+  $("privacyNotice").textContent = p === "ollama"
+    ? "隐私提示：Ollama 模式不需要 API Key。若地址填的是 127.0.0.1/localhost，文本完全留在本机；若填局域网或 https 远程地址，文本会发送到你指定的那台 Ollama 服务。"
+    : "隐私提示：选择远程 OpenAI 兼容 API 后，待改写的中文文本将发送到你填写的服务地址，并消耗对应平台的额度/计费；本地 vLLM/LM Studio 仅本机回环通信不外传。";
+}
+
+function applyPreset(key) {
+  const p = PRESETS[key];
+  if (!p) return;
+  $("llm_provider").value = p.provider;
+  if (p.ollama_base_url !== undefined) $("ollama_base_url").value = p.ollama_base_url;
+  if (p.openai_base_url !== undefined) $("openai_base_url").value = p.openai_base_url;
+  if (p.openai_model !== undefined) $("openai_model").value = p.openai_model;
+  syncProviderUI();
+  if (p.hint) setModelMsg(p.hint, true);
 }
 
 function checkEmbedDiff() {
@@ -228,9 +371,22 @@ function fillForm(c) {
   $("ollama_model").value = c.ollama_model;
   $("ollama_keep_alive").value = c.ollama_keep_alive;
   $("ollama_timeout").value = c.ollama_timeout;
+  $("ollama_num_ctx").value = c.ollama_num_ctx;
+  $("ollama_think_normalize").checked = !!c.ollama_think_normalize;
+  $("ollama_think_rewrite").checked = !!c.ollama_think_rewrite;
+  $("ollama_format_json").checked = c.ollama_format_json !== false;
+  $("ollama_thinking_budget").value = c.ollama_thinking_budget;
+  $("ollama_seed").value = c.ollama_seed;
+  $("llm_temperature").value = c.llm_temperature;
+  $("ollama_max_tokens_normalize").value = c.ollama_max_tokens_normalize;
+  $("ollama_max_tokens_select").value = c.ollama_max_tokens_select;
+  $("ollama_max_tokens_rewrite").value = c.ollama_max_tokens_rewrite;
+  $("ollama_max_tokens_fallback").value = c.ollama_max_tokens_fallback;
+
   $("openai_base_url").value = c.openai_base_url || "";
   $("openai_model").value = c.openai_model || "";
   $("openai_timeout").value = c.openai_timeout;
+  $("openai_reasoning_effort").value = c.openai_reasoning_effort || "";
   $("openai_api_key").value = "";
   $("openai_api_key").placeholder = c.has_openai_api_key ? ("已配置（" + c.openai_api_key_masked + "），留空不修改") : "输入 API Key";
 
@@ -250,6 +406,7 @@ function fillForm(c) {
   $("loading_style").value = c.loading_style;
   $("server_port").value = c.server_port;
 
+  $("modelPreset").value = "";
   syncProviderUI();
   checkEmbedDiff();
   checkHotkeys();
@@ -295,34 +452,92 @@ async function refreshHealth() {
   }
 }
 
+function numField(id) {
+  const raw = $(id).value.trim();
+  return raw === "" ? null : Number(raw);
+}
+
 function collectPayload(forVerify = false) {
   const payload = {
     llm_provider: $("llm_provider").value,
     ollama_base_url: $("ollama_base_url").value.trim(),
     ollama_model: $("ollama_model").value.trim(),
     ollama_keep_alive: $("ollama_keep_alive").value.trim(),
-    ollama_timeout: Number($("ollama_timeout").value),
+    ollama_timeout: numField("ollama_timeout"),
+    ollama_num_ctx: numField("ollama_num_ctx"),
+    ollama_think_normalize: $("ollama_think_normalize").checked,
+    ollama_think_rewrite: $("ollama_think_rewrite").checked,
+    ollama_format_json: $("ollama_format_json").checked,
+    ollama_thinking_budget: numField("ollama_thinking_budget"),
+    ollama_seed: numField("ollama_seed"),
+    llm_temperature: numField("llm_temperature"),
+    ollama_max_tokens_normalize: numField("ollama_max_tokens_normalize"),
+    ollama_max_tokens_select: numField("ollama_max_tokens_select"),
+    ollama_max_tokens_rewrite: numField("ollama_max_tokens_rewrite"),
+    ollama_max_tokens_fallback: numField("ollama_max_tokens_fallback"),
     openai_base_url: $("openai_base_url").value.trim(),
     openai_model: $("openai_model").value.trim(),
-    openai_timeout: Number($("openai_timeout").value),
+    openai_timeout: numField("openai_timeout"),
+    openai_reasoning_effort: $("openai_reasoning_effort").value,
     siliconflow_embed_url: $("siliconflow_embed_url").value.trim(),
     siliconflow_embed_model: $("siliconflow_embed_model").value.trim(),
-    embed_dimension: Number($("embed_dimension").value),
-    embed_timeout: Number($("embed_timeout").value),
+    embed_dimension: numField("embed_dimension"),
+    embed_timeout: numField("embed_timeout"),
     translate_enabled: $("translate_enabled").checked,
     allow_selected_text_replace: $("allow_selected_text_replace").checked,
     hotkey_toggle: $("hotkey_toggle").value.trim(),
     hotkey_game: $("hotkey_game").value.trim(),
     hotkey_settings: $("hotkey_settings").value.trim(),
-    rewrite_timeout_ms: Number($("rewrite_timeout_ms").value),
+    rewrite_timeout_ms: numField("rewrite_timeout_ms"),
     loading_style: $("loading_style").value.trim(),
-    server_port: Number($("server_port").value),
+    server_port: numField("server_port"),
   };
+  // 数字框留空表示不修改该项，避免 Number("")=0 触发范围报错
+  Object.keys(payload).forEach(k => { if (payload[k] === null) delete payload[k]; });
   const sfKey = $("siliconflow_api_key").value.trim();
   const oaKey = $("openai_api_key").value.trim();
   if (sfKey) payload.siliconflow_api_key = sfKey;
   if (oaKey) payload.openai_api_key = oaKey;
   return payload;
+}
+
+async function fetchModels(provider) {
+  const btn = provider === "ollama" ? $("btnFetchOllamaModels") : $("btnFetchOpenaiModels");
+  btn.disabled = true;
+  const oldText = btn.textContent;
+  btn.textContent = "拉取中…";
+  setModelMsg("正在从服务端拉取模型列表…", true);
+  try {
+    const body = {
+      llm_provider: provider,
+      ollama_base_url: $("ollama_base_url").value.trim(),
+      openai_base_url: $("openai_base_url").value.trim(),
+    };
+    const oaKey = $("openai_api_key").value.trim();
+    if (oaKey) body.openai_api_key = oaKey;
+    const r = await fetch("/config/models", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(body),
+    });
+    const res = await r.json();
+    if (!r.ok) throw new Error(res.detail || "拉取失败");
+    if (res.ok && Array.isArray(res.models) && res.models.length) {
+      const dlId = provider === "ollama" ? "ollamaModelDatalist" : "openaiModelDatalist";
+      $(dlId).innerHTML = res.models.map(m => '<option value="' + esc(m) + '"></option>').join("");
+      const modelInput = $(provider === "ollama" ? "ollama_model" : "openai_model");
+      modelInput.focus();
+      try { modelInput.showPicker && modelInput.showPicker(); } catch (_) {}
+    }
+    setModelMsg(res.message || (res.ok ? "拉取完成" : "拉取失败"), !!res.ok);
+    toast(res.ok ? "模型列表拉取成功" : "模型列表拉取未成功", !!res.ok);
+  } catch (e) {
+    setModelMsg("拉取模型列表失败：" + e.message, false);
+    toast("拉取模型列表失败：" + e.message, false);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = oldText;
+  }
 }
 
 async function doSave() {
@@ -340,7 +555,7 @@ async function doSave() {
     if (!r.ok) throw new Error(body.detail || JSON.stringify(body));
     toast("已保存并热更新生效");
     if (body.pipeline_ready === false) {
-      showTop("配置已保存，但改写流水线暂未就绪：" + esc(body.detail || "") + "（请检查 Key 与词表索引）", "info");
+      showTop("配置已保存，但改写流水线暂未就绪：" + esc(body.detail || "") + "（请检查 Key、模型名与词表索引）", "info");
     } else {
       showTop("设置已保存并立即生效，无需重启服务。", "ok");
     }
@@ -359,8 +574,25 @@ async function doVerify(target) {
   btn.disabled = true;
   if (target !== "embed") $("verifyLlm").textContent = "正在测试生成模型连接…";
   if (target !== "llm") $("verifyEmbed").textContent = "正在测试 Embedding 连接…";
+  if (target !== "embed") setModelMsg("正在测试当前填写的生成模型连接（真实对话测试可能需要十几秒）…", true);
   try {
     const payload = collectPayload(true);
+    // 测试单项时剔除另一项无关字段，避免 Embedding 空字段或 OpenAI 未填模型误伤 Ollama 测试
+    if (target === "llm") {
+      delete payload.siliconflow_embed_url;
+      delete payload.siliconflow_embed_model;
+      delete payload.embed_dimension;
+      delete payload.embed_timeout;
+      if (payload.llm_provider === "ollama") {
+        delete payload.openai_base_url;
+        delete payload.openai_model;
+      } else {
+        delete payload.ollama_base_url;
+        delete payload.ollama_model;
+      }
+    } else if (target === "embed") {
+      ["llm_provider", "ollama_base_url", "ollama_model", "openai_base_url", "openai_model"].forEach(k => delete payload[k]);
+    }
     payload.target = target;
     const r = await fetch("/config/verify", {
       method: "POST",
@@ -371,16 +603,18 @@ async function doVerify(target) {
     if (!r.ok) throw new Error(body.detail || "测试请求失败");
     if (target !== "embed") setBadge("verifyLlm", body.llm_ok, body.llm_message);
     if (target !== "llm") setBadge("verifyEmbed", body.embed_ok, body.embed_message);
+    if (target !== "embed") setModelMsg(body.llm_message || "测试完成", !!body.llm_ok);
     if (target === "all" && body.llm_ok && body.embed_ok) {
       toast("两项连接测试全部通过！");
       if ($("siliconflow_api_key").value.trim() || (initialCfg && initialCfg.has_api_key)) {
         showTop("连接测试全部通过！请点击底部「保存设置」完成初始化并启用配置。", "ok");
       }
     } else {
-      toast("测试完成（查看详细结果）", !!(body.llm_ok && body.embed_ok));
+      toast("测试完成（查看详细结果）", target === "llm" ? !!body.llm_ok : !!(body.llm_ok && body.embed_ok));
     }
   } catch (e) {
     toast("测试失败：" + e.message, false);
+    if (target !== "embed") setModelMsg("测试失败：" + e.message, false);
   } finally {
     btn.disabled = false;
   }
@@ -405,6 +639,10 @@ async function doReset() {
 }
 
 $("llm_provider").addEventListener("change", syncProviderUI);
+$("modelPreset").addEventListener("change", (e) => applyPreset(e.target.value));
+$("btnFetchOllamaModels").addEventListener("click", () => fetchModels("ollama"));
+$("btnFetchOpenaiModels").addEventListener("click", () => fetchModels("openai"));
+$("btnQuickVerifyLlm").addEventListener("click", () => doVerify("llm"));
 $("siliconflow_embed_model").addEventListener("input", checkEmbedDiff);
 $("embed_dimension").addEventListener("input", checkEmbedDiff);
 ["hotkey_toggle","hotkey_game","hotkey_settings"].forEach(id => $(id).addEventListener("input", checkHotkeys));
