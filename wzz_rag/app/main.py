@@ -2,17 +2,20 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any, Callable
 
 from fastapi import Body, FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from loguru import logger
 
 from app import __version__
 from app.config import (
+    PROJECT_ROOT,
     Settings,
     atomic_write_user_settings,
     load_settings,
@@ -66,6 +69,9 @@ PIPELINE_FIELDS = {
     "openai_model",
     "openai_timeout",
     "openai_reasoning_effort",
+    "embed_provider",
+    "ollama_embed_model",
+    "ollama_embed_url",
     "siliconflow_api_key",
     "siliconflow_embed_url",
     "siliconflow_embed_model",
@@ -226,7 +232,7 @@ def create_app(
         meta = load_user_meta()
         return {
             "llm_provider": cur.llm_provider,
-            "configured": bool(cur.siliconflow_api_key.strip()),
+            "configured": cur.embedding_configured(),
             "settings_version": int(meta.get("settings_version", 1)),
             "index_ready": bool(pipeline_ready and indexed_count > 0),
             "index_rebuild_required": compute_index_rebuild_required(cur),
@@ -241,7 +247,7 @@ def create_app(
                 status="degraded",
                 version=__version__,
                 model=cur.openai_model if cur.llm_provider == "openai" else cur.ollama_model,
-                embedding_model=cur.siliconflow_embed_model,
+                embedding_model=cur.effective_embed_model,
                 chroma_collection=cur.chroma_collection,
                 word_data_enabled=cur.use_word_data,
                 detail=app.state.init_error or "服务尚未初始化",
@@ -255,7 +261,7 @@ def create_app(
         payload = {
             "version": __version__,
             "model": cur.openai_model if cur.llm_provider == "openai" else cur.ollama_model,
-            "embedding_model": cur.siliconflow_embed_model,
+            "embedding_model": cur.effective_embed_model,
             "chroma_collection": cur.chroma_collection,
             "word_data_enabled": cur.use_word_data,
         }
@@ -377,6 +383,9 @@ def create_app(
                     "llm_provider": "ollama",
                     "ollama_base_url": "http://localhost:11434",
                     "ollama_model": "openbmb/minicpm5-2b",
+                    "embed_provider": "ollama",
+                    "ollama_embed_model": "quentinz/bge-large-zh-v1.5",
+                    "ollama_embed_url": "",
                     "translate_enabled": True,
                     "rewrite_timeout_ms": 6000,
                     "loading_style": "文绉绉 ⠋",
@@ -404,12 +413,18 @@ def create_app(
             merged_overrides = dict(prev_user_overrides)
             merged_overrides.update(cleaned)
 
-            # 检测 Embedding 模型或维度是否变更（与用户上次保存或当前生效值比较）
-            old_model = old_settings.siliconflow_embed_model
+            # 检测当前生效的 Embedding 模型或维度是否变更
+            old_model = old_settings.effective_embed_model
             old_dim = old_settings.embed_dimension
-            model_changed = ("siliconflow_embed_model" in cleaned and merged_overrides["siliconflow_embed_model"] != old_model) or (
-                "embed_dimension" in cleaned and int(merged_overrides["embed_dimension"]) != old_dim
+            cand = old_settings.model_dump()
+            cand.update(merged_overrides)
+            cand_provider = cand.get("embed_provider", "ollama")
+            cand_model = (
+                cand.get("ollama_embed_model")
+                if cand_provider == "ollama"
+                else cand.get("siliconflow_embed_model")
             )
+            model_changed = (cand_model != old_model) or (int(cand.get("embed_dimension", old_dim)) != old_dim)
             if model_changed:
                 meta_update["index_rebuild_required"] = True
             elif "index_rebuild_required" in payload and isinstance(payload["index_rebuild_required"], bool):
@@ -439,7 +454,7 @@ def create_app(
 
             ready = app.state.pipeline is not None
             msg = ""
-            if pipeline_changed or (app.state.pipeline is None and new_settings.siliconflow_api_key):
+            if pipeline_changed or (app.state.pipeline is None and new_settings.embedding_configured()):
                 ready, msg = _rebuild_pipeline(new_settings)
             elif app.state.pipeline is not None:
                 app.state.pipeline.settings = new_settings
@@ -483,6 +498,31 @@ def create_app(
     @app.get("/settings", response_class=HTMLResponse)
     async def settings_page() -> HTMLResponse:
         return HTMLResponse(content=SETTINGS_HTML, headers={"Cache-Control": "no-store"})
+
+    def _logo_file() -> Path | None:
+        localappdata = (os.environ.get("LOCALAPPDATA") or "").strip()
+        candidates = [PROJECT_ROOT.parent / "images" / "logo.png"]
+        if localappdata:
+            candidates.append(Path(localappdata) / "wzz_tool" / "logo.png")
+        for path in candidates:
+            if path.is_file():
+                return path
+        return None
+
+    @app.get("/logo.png")
+    async def logo_png() -> FileResponse:
+        path = _logo_file()
+        if path is not None:
+            return FileResponse(
+                str(path),
+                media_type="image/png",
+                headers={"Cache-Control": "public, max-age=86400"},
+            )
+        raise HTTPException(status_code=404, detail="logo not found")
+
+    @app.get("/favicon.ico")
+    async def favicon() -> FileResponse:
+        return await logo_png()
 
     return app
 

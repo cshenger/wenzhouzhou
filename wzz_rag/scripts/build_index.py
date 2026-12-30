@@ -86,7 +86,7 @@ def export_word_set(
         "version": 1,
         "built_at": datetime.now(timezone.utc).isoformat(),
         "collection": settings.chroma_collection,
-        "embedding_model": settings.siliconflow_embed_model,
+        "embedding_model": settings.effective_embed_model,
         "dimension": settings.embed_dimension,
         "limit": limit,
         "partial": interrupted,
@@ -160,22 +160,25 @@ def main() -> int:
         return 0
 
     embedding = EmbeddingClient(
+        provider=settings.embed_provider,
         api_key=settings.siliconflow_api_key,
-        url=settings.siliconflow_embed_url,
-        model=settings.siliconflow_embed_model,
+        url=settings.effective_embed_url,
+        model=settings.effective_embed_model,
         dimension=settings.embed_dimension,
         batch_size=settings.embed_batch_size,
         timeout=settings.embed_timeout,
         max_retries=settings.embed_max_retries,
         backoff_base=settings.embed_backoff_base,
         max_input_chars=settings.embed_max_input_chars,
+        keep_alive=settings.ollama_keep_alive if settings.embed_provider == "ollama" else "",
     )
     bs = settings.embed_batch_size
     total_batches = (len(pending) + bs - 1) // bs
     logger.info(
-        "开始调用 SiliconFlow Embedding：model={} 待处理={} batch_size={} 批数={}"
+        "开始调用 Embedding（{}）：model={} 待处理={} batch_size={} 批数={}"
         "（每批成功后立即写入 Chroma，可 Ctrl+C 中断并用 --resume 续做）",
-        settings.siliconflow_embed_model,
+        settings.embed_provider,
+        settings.effective_embed_model,
         len(pending),
         bs,
         total_batches,

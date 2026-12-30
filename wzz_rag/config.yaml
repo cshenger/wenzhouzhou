@@ -1,15 +1,20 @@
 # 非敏感默认配置（可选）。优先级：默认值 < config.yaml < .env < 进程环境变量
 # API Key 等敏感项只放在 .env 中，不要写进本文件。
 
-# 运行所需最少配置：Ollama 模型（见下方 ollama_model）与 SiliconFlow Embedding Key（放 .env）
-# 预构建索引随 Release 提供，普通用户无需重新建索引；仅自行重建索引时才用到以下数据路径
+# 运行所需：本地 Ollama（生成模型 + 本地 Embedding 模型）。仅切回 SiliconFlow 时才需要 API Key。
+# 注意：本地 Ollama 嵌入模型与 Release 预构建索引（SiliconFlow 向量）不通用，需运行 scripts/build_index.py 本地重建一次索引。
 idiom_data_path: ../chinese-xinhua/data/idiom.json
 word_data_path: ../chinese-xinhua/data/word.json
 use_word_data: false
 # 成语接龙自包含词库（项目内随库提交，由 scripts/build_chain_data.py 离线生成）
 idiom_chain_data_path: ./data/idiom_chain.json.gz
 
-# SiliconFlow Embedding
+# Embedding（默认本地 Ollama；可改 embed_provider: siliconflow 切回在线 API）
+embed_provider: ollama
+ollama_embed_model: quentinz/bge-large-zh-v1.5
+# 留空则自动使用 {ollama_base_url}/api/embed
+ollama_embed_url: ""
+# SiliconFlow Embedding（仅 embed_provider=siliconflow 时生效）
 siliconflow_embed_url: https://api.siliconflow.cn/v1/embeddings
 siliconflow_embed_model: BAAI/bge-large-zh-v1.5
 embed_dimension: 1024

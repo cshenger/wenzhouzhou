@@ -36,7 +36,10 @@ class Settings(BaseModel):
     # 成语接龙自包含词库（随机库提交，由 scripts/build_chain_data.py 离线一次性导出）
     idiom_chain_data_path: Path = Path("./data/idiom_chain.json.gz")
 
-    # ---------- SiliconFlow Embedding ----------
+    # ---------- Embedding（默认本地 Ollama，可切回 SiliconFlow） ----------
+    embed_provider: str = "ollama"  # ollama | siliconflow
+    ollama_embed_model: str = "quentinz/bge-large-zh-v1.5"
+    ollama_embed_url: str = ""  # 留空则使用 {ollama_base_url}/api/embed
     siliconflow_api_key: str = Field(default="", repr=False)  # 不进 repr/日志
     siliconflow_embed_url: str = "https://api.siliconflow.cn/v1/embeddings"
     siliconflow_embed_model: str = "BAAI/bge-large-zh-v1.5"
@@ -109,6 +112,14 @@ class Settings(BaseModel):
             raise ValueError("llm_provider 只能是 ollama 或 openai")
         return v
 
+    @field_validator("embed_provider")
+    @classmethod
+    def _valid_embed_provider(cls, v: str) -> str:
+        v = (v or "ollama").strip().lower()
+        if v not in {"ollama", "siliconflow"}:
+            raise ValueError("embed_provider 只能是 ollama 或 siliconflow")
+        return v
+
     @field_validator("openai_reasoning_effort")
     @classmethod
     def _valid_reasoning_effort(cls, v: str) -> str:
@@ -166,6 +177,26 @@ class Settings(BaseModel):
     @property
     def word_set_abs(self) -> Path:
         return self.resolved(self.word_set_path)
+
+    # ----- 当前生效的 Embedding 参数 -----
+    @property
+    def effective_embed_model(self) -> str:
+        return self.ollama_embed_model if self.embed_provider == "ollama" else self.siliconflow_embed_model
+
+    @property
+    def effective_embed_url(self) -> str:
+        if self.embed_provider == "ollama":
+            custom = (self.ollama_embed_url or "").strip()
+            if custom:
+                return custom
+            return f"{self.ollama_base_url.rstrip('/')}/api/embed"
+        return self.siliconflow_embed_url
+
+    def embedding_configured(self) -> bool:
+        """当前 Embedding 提供方是否具备运行条件（本地 Ollama 无需 API Key）。"""
+        if self.embed_provider == "ollama":
+            return bool(self.effective_embed_url and self.effective_embed_model.strip())
+        return bool(self.siliconflow_api_key.strip() and self.effective_embed_url)
 
     def masked_dict(self) -> dict[str, Any]:
         """可安全打印的配置摘要（Key 只显示是否已配置）。"""

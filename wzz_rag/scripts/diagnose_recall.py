@@ -207,21 +207,23 @@ def main() -> int:
     settings = load_settings(env_file=args.env_file, config_file=args.config)
     setup_logging("WARNING")
     embedding = EmbeddingClient(
+        provider=settings.embed_provider,
         api_key=settings.siliconflow_api_key,
-        url=settings.siliconflow_embed_url,
-        model=settings.siliconflow_embed_model,
+        url=settings.effective_embed_url,
+        model=settings.effective_embed_model,
         dimension=settings.embed_dimension,
         batch_size=settings.embed_batch_size,
         timeout=settings.embed_timeout,
         max_retries=settings.embed_max_retries,
         backoff_base=settings.embed_backoff_base,
         max_input_chars=settings.embed_max_input_chars,
+        keep_alive=settings.ollama_keep_alive if settings.embed_provider == "ollama" else "",
     )
     store = VectorStore(
         persist_dir=settings.chroma_dir_abs,
         collection_name=settings.chroma_collection,
     )
-    print(f"集合：{settings.chroma_collection}  条数：{store.count()}  模型：{settings.siliconflow_embed_model}")
+    print(f"集合：{settings.chroma_collection}  条数：{store.count()}  模型：{settings.effective_embed_model}")
 
     llm: OllamaClient | None = None
     if args.normalize:

@@ -3,7 +3,7 @@
 用户输入现代口语中文，系统从本地成语向量库检索候选，由本地 **MiniCPM5-2B（Ollama）** 选出最贴合的表达并改写成文雅说法，返回改写句、所用成语（可选）和理由。
 
 - **生成模型**：Ollama + `openbmb/minicpm5-2b`（完全本地）
-- **Embedding**：SiliconFlow API `BAAI/bge-large-zh-v1.5`（1024 维，远程，唯一外部调用）
+- **Embedding**：默认本地 Ollama `quentinz/bge-large-zh-v1.5`（1024 维，完全本地，无需 API Key；可切回 SiliconFlow）
 - **向量库**：ChromaDB 本地持久化（cosine）
 - **编排**：纯 Python 函数，无 LangChain / LlamaIndex
 - **硬约束**：成语/词语必须来自本地已建索引的词表，模型不得编造；候选都不合适时允许不使用成语直接文雅改写
@@ -20,7 +20,7 @@
       跳过 LLM 归一化，直接以原句作为 query（避免 2B 把「说」篡改成「散布虚假信息」并丢掉品牌名）
     · 归一化输出是「抱歉，我无法确定…」这类拒答话术 → 判定看不懂，原文直接返回
   ↓
-[2] 双路召回（SiliconFlow Embedding + Chroma）
+[2] 双路召回（本地 Ollama Embedding + Chroma）
     query_a = 原句；query_b = 归一化句（叙事句时二者相同，只做单路召回）
     各自 embed → Chroma.query(n_results=TOP_K)
     按 word 去重取最高分 → 按相似度降序（异形词/生僻变体降权 0.03）
@@ -70,7 +70,7 @@ wzz_rag/
 │   ├── idiom_chain.py     # 成语接龙引擎（本地词库+拼音索引、多会话状态，不调用大模型）
 │   ├── config.py          # 配置加载（默认值 < config.yaml < .env < 环境变量）+ 日志
 │   ├── schemas.py         # pydantic 请求/响应/内部模型
-│   ├── embedding.py       # SiliconFlow EmbeddingClient（分批、重试、维度校验）
+│   ├── embedding.py       # EmbeddingClient（默认本地 Ollama /api/embed，兼容 SiliconFlow）
 │   ├── vector_store.py    # Chroma 封装（PersistentClient，cosine，where 预留）
 │   ├── llm.py             # Ollama 客户端（/api/chat，think/format 兼容处理）
 │   ├── prompts.py         # 归一化 / 选词（只输出编号）/ 指定成语改写 / 回退改写 / 事实转述改写 五套 Prompt
@@ -78,7 +78,7 @@ wzz_rag/
 │   ├── validator.py       # parse_llm_json / parse_pick 容错解析 + 词表校验 + 成语硬校验
 │   └── pipeline.py        # 核心编排
 ├── scripts/
-│   ├── download_index.py  # 下载预构建索引（Release 资源，默认无需重新向量化）
+│   ├── download_index.py  # 下载 Release 预构建索引（SiliconFlow 向量，仅 EMBED_PROVIDER=siliconflow 适用）
 │   ├── build_chain_data.py # 一次性导出成语接龙自包含词库（data/idiom_chain.json.gz）
 │   ├── build_index.py     # 自行重建 Chroma 索引 + 导出 index/word_set.json
 │   ├── ask.py             # 命令行测试客户端（避免 PowerShell 中文乱码）
@@ -87,7 +87,7 @@ wzz_rag/
 ├── tests/
 │   ├── eval_set.jsonl     # 自建评测集（35 条，含 10 条文雅度主观偏弱样本）
 │   └── test_*.py          # 单元测试（全部用 Mock / Fake，不依赖外网与 Ollama）
-├── chroma_db/             # Chroma 持久化目录（已 gitignore；默认由 download_index.py 从 Release 下载）
+├── chroma_db/             # Chroma 持久化目录（已 gitignore；本地嵌入默认由 build_index.py 本地构建）
 ├── data/
 │   └── idiom_chain.json.gz # 成语接龙自包含词库（30301 条，随项目提交）
 ├── index/word_set.json    # 合法词表（随仓库提交；重建索引时会重新生成）
@@ -103,7 +103,7 @@ wzz_rag/
 
 ## 快速开始
 
-> 最省事的方式：直接双击项目根目录的 `install.bat`，会自动创建虚拟环境、安装依赖、下载预构建索引、引导填写 SiliconFlow Key 并安装托盘工具。下面是手动分步说明。
+> 最省事的方式：直接双击项目根目录的 `install.bat`，会自动创建虚拟环境、安装依赖、检查/拉取本地 Ollama 生成与嵌入模型、用本地模型构建索引并安装托盘工具（无需 SiliconFlow Key）。下面是手动分步说明。
 >
 > **命令约定（重要）**：以下命令都假设当前目录是 `wzz_rag/`（先 `cd wzz_rag`），并且**不要求先激活虚拟环境**——直接把 `.venv` 里解释器的路径写出来，复制即可运行。
 >
@@ -138,39 +138,37 @@ python -m venv .venv                      # 首次使用执行一次；已经存
 
 ```powershell
 cp .env.example .env
-# 编辑 .env，填入 SILICONFLOW_API_KEY（CMD 用 copy .env.example .env）
+# 默认 EMBED_PROVIDER=ollama 无需任何 Key；仅切回 SiliconFlow 时才需填 SILICONFLOW_API_KEY
 ```
-
-`SILICONFLOW_API_KEY` 在 [SiliconFlow 控制台](https://cloud.siliconflow.cn/) 申请。**Key 只放本地 `.env`（已 gitignore），不要提交版本库；日志与异常信息中不会输出 Key。**
 
 ### 3. 拉取并启动 Ollama 模型
 
 > 以下 `ollama` 命令是系统级工具，与 Python 虚拟环境无关，**不需要加 venv 前缀**。
 
 ```powershell
-ollama pull openbmb/minicpm5-2b     # 默认 Q4_K_M，约 1.6GB
-ollama serve                        # 通常安装后已作为后台服务运行
-ollama list                         # 确认模型存在
+ollama pull openbmb/minicpm5-2b               # 生成模型（默认 Q4_K_M，约 1.6GB）
+ollama pull quentinz/bge-large-zh-v1.5        # 本地嵌入模型（f16，651MB）
+ollama serve                                 # 通常安装后已作为后台服务运行
+ollama list                                  # 确认模型存在
 ```
 
-### 4. 准备索引（默认直接使用预构建索引，无需重新向量化）
+### 4. 准备索引
 
-仓库 Release 已提供预构建好的 `chroma_db`（30895 条成语向量，约 126MB 压缩包），**普通用户不需要运行建索引脚本**。下载并解压到 `wzz_rag/chroma_db/`：
+**默认使用本地 Ollama Embedding**：由于本地 `quentinz/bge-large-zh-v1.5` 向量与 Release 预构建索引（SiliconFlow `BAAI/bge-large-zh-v1.5`）不在同一数值向量空间，首次使用需运行一次 `scripts/build_index.py` 本地建索引（见下方命令）。建好后后续无需重建。
+
+**若使用预构建索引（仅 `EMBED_PROVIDER=siliconflow` 时匹配）**：可下载 Release 的 `chroma_db`（30895 条，`BAAI/bge-large-zh-v1.5` 1024 维），此时才需要在 `.env` 配置 `SILICONFLOW_API_KEY`：
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/download_index.py
-# 已存在索引会跳过；想强制重新下载加 --force
 ```
 
-词表 `index/word_set.json` 已随仓库提交，无需额外操作。项目根目录的 `install.bat` 会自动完成这一步。
+<details open>
+<summary>本地建索引命令（build_index.py）</summary>
 
-<details>
-<summary>可选：自行重新向量化（换 Embedding 模型 / 想自己重建索引时）</summary>
-
-需要先把成语原始数据仓库 [chinese-xinhua](https://github.com/pwxcoo/chinese-xinhua) 克隆到 `wzz_rag` 同级的 `chinese-xinhua/` 目录（或在 `.env` 里改 `IDIOM_DATA_PATH` / `WORD_DATA_PATH`），然后：
+需要成语原始数据（项目同级 `chinese-xinhua/` 目录已包含，或在 `.env` 里改 `IDIOM_DATA_PATH`），然后：
 
 ```powershell
-# 先用 5 条验证 SiliconFlow 连通性与 Key 是否正确（会覆盖 word_set.json 为这 5 条）
+# 先用 5 条验证 Embedding 连通性（会覆盖 word_set.json 为这 5 条）
 .\.venv\Scripts\python.exe scripts/build_index.py --limit 5
 
 # 全量构建（30895 条成语，默认先清空旧集合再写入）
@@ -321,9 +319,12 @@ curl.exe -X POST http://127.0.0.1:8000/game -H "Content-Type: application/json; 
 | `WORD_DATA_PATH` | `../chinese-xinhua/data/word.json` | 词语数据（可选） |
 | `USE_WORD_DATA` | `false` | 是否同时索引 word.json |
 | `IDIOM_CHAIN_DATA_PATH` | `./data/idiom_chain.json.gz` | 成语接龙自包含词库（项目内） |
-| `SILICONFLOW_API_KEY` | — | **必填**，SiliconFlow API Key |
-| `SILICONFLOW_EMBED_URL` | `https://api.siliconflow.cn/v1/embeddings` | 嵌入接口 |
-| `SILICONFLOW_EMBED_MODEL` | `BAAI/bge-large-zh-v1.5` | 嵌入模型 |
+| `EMBED_PROVIDER` | `ollama` | Embedding 提供方：`ollama`（本地）或 `siliconflow` |
+| `OLLAMA_EMBED_MODEL` | `quentinz/bge-large-zh-v1.5` | 本地 Ollama 嵌入模型 |
+| `OLLAMA_EMBED_URL` | 空（自动用 `OLLAMA_BASE_URL` + `/api/embed`） | 本地嵌入接口地址（可选覆盖） |
+| `SILICONFLOW_API_KEY` | — | 仅 `EMBED_PROVIDER=siliconflow` 时必填 |
+| `SILICONFLOW_EMBED_URL` | `https://api.siliconflow.cn/v1/embeddings` | SiliconFlow 嵌入接口 |
+| `SILICONFLOW_EMBED_MODEL` | `BAAI/bge-large-zh-v1.5` | SiliconFlow 嵌入模型 |
 | `EMBED_DIMENSION` | `1024` | 向量维度（校验用） |
 | `EMBED_BATCH_SIZE` | `32` | 批大小（上限 32） |
 | `EMBED_TIMEOUT` | `10` | 单次请求超时（秒） |
@@ -352,7 +353,7 @@ curl.exe -X POST http://127.0.0.1:8000/game -H "Content-Type: application/json; 
 | `OPENAI_TIMEOUT` | `60` | OpenAI 兼容接口超时（秒） |
 | `OPENAI_REASONING_EFFORT` | 空 | 可选推理强度 `low`/`medium`/`high`（不支持时遇 400 自动去掉重试） |
 
-> 以上参数均可在设置页 `GET /settings` 图形化修改并热更新（也可通过 `PUT /config` 增量修改）。设置页支持平台预设、`POST /config/models` 拉取 Ollama / OpenAI 兼容服务的模型列表下拉选择；Ollama 地址额外允许局域网内网 HTTP（如 `http://192.168.x.x:11434`，Ollama 请求不携带 API Key），OpenAI 远程地址仍强制 `https://`（或本机回环 HTTP）。
+> 生成模型、Embedding 提供方/模型/维度/超时、`top_k`、`max_candidates` 等常用参数可在设置页 `GET /settings` 图形化修改并热更新（全部字段亦可通过 `PUT /config`、`.env` 或 `config.yaml` 修改）。设置页支持平台预设、`POST /config/models` 拉取 Ollama / OpenAI 兼容服务的模型列表下拉选择；Ollama 地址额外允许局域网内网 HTTP（如 `http://192.168.x.x:11434`，Ollama 请求不携带 API Key），OpenAI 远程地址仍强制 `https://`（或本机回环 HTTP）。
 | `TOP_K` | `10` | 每路召回数量 |
 | `MAX_CANDIDATES` | `15` | 合并后送入 prompt 的候选上限 |
 | `WORD_SET_PATH` | `./index/word_set.json` | 合法词表 |
@@ -409,7 +410,7 @@ curl.exe -X POST http://127.0.0.1:8000/game -H "Content-Type: application/json; 
 - **性能**：单次 `/rewrite` 由 3 次 Ollama 调用（归一化 → 选词 → 改写）+ 1 次批量 embedding + 2 次 Chroma 查询组成。实测 CPU 推理（Ryzen 8845H，无 GPU 卸载）avg ≈ 5.0s；开启核显 Vulkan 后（见下）avg ≈ 2.2s、p95 ≈ 3.2s。如果超时，优先调低 `MAX_CANDIDATES` / `TOP_K`，或缩短 `OLLAMA_MAX_TOKENS_REWRITE`。
 - **速度优化清单**：
   - **开启核显/GPU 卸载（收益最大）**：Ollama 默认会丢弃核显（日志 `dropping integrated GPU; to enable, set OLLAMA_IGPU_ENABLE=1`）。设置环境变量 `OLLAMA_IGPU_ENABLE=1`（并清掉 `OLLAMA_GPU_LAYERS=0`）后重启 Ollama，Radeon 780M 走 Vulkan：decode 从 ~16 token/s 提到 ~40 token/s，评测 avg 5.0s → 2.2s，结果不变。首次加载模型约 9s，之后由 keep_alive 驻留。
-  - **两路 embedding 合并批量请求**：原句与归一化句一次 `embed_batch` 编码，省一次 SiliconFlow HTTP 往返（~0.15s）。
+  - **两路 embedding 合并批量请求**：原句与归一化句一次 `embed_batch` 编码，省一次 Embedding HTTP 往返（本地 Ollama 与 SiliconFlow 通用）。
   - **选词候选不带例句**：见上，省 ~0.7s CPU prefill。
   - **keep_alive=30m**：避免间隔 >5 分钟后模型被卸载导致的 ~1.7s 冷启动。
   - **改写 num_predict 512→160 / 回退 256→128**：限制异常长输出的尾部延迟（正常 25~35 token）。
@@ -424,7 +425,7 @@ curl.exe -X POST http://127.0.0.1:8000/game -H "Content-Type: application/json; 
 | `/health` 显示 `degraded`，detail 提示词表不存在 | 运行 `.\.venv\Scripts\python.exe scripts/build_index.py` 建索引 |
 | `/rewrite` 返回 503 提示无法连接 Ollama | 确认 `ollama serve` 在运行、`OLLAMA_BASE_URL` 正确 |
 | Ollama 提示 model not found | 执行 `ollama pull openbmb/minicpm5-2b`，或把 `OLLAMA_MODEL` 改成 `ollama list` 中已有的模型 |
-| `/rewrite` 返回 502 | SiliconFlow Key 无效/额度问题/网络不通；查看服务端错误详情 |
+| `/rewrite` 返回 502 | 本地嵌入：Ollama 未运行、嵌入模型未拉取或索引未用当前本地模型构建（在设置页测试 Embedding 连接）；SiliconFlow 嵌入：Key 无效/额度问题/网络不通。查看服务端错误详情 |
 | 建索引很慢 | Embedding 为远程批量调用，30895 条约需 8~12 分钟；可先用 `--limit 5` 验证链路 |
 | 建索引时偶发 `Embedding 第 1 次尝试失败（超时）` | 远程抖动，自动重试通常能恢复；频繁出现可在 `.env` 调大 `EMBED_TIMEOUT` |
 | 建索引中途中断或某批失败 | 已完成批次已落盘，运行 `.\.venv\Scripts\python.exe scripts/build_index.py --resume` 续做 |
@@ -442,13 +443,13 @@ curl.exe -X POST http://127.0.0.1:8000/game -H "Content-Type: application/json; 
 | `GET /config` | 返回当前运行时配置，所有 Key 脱敏（`has_api_key`、`api_key_masked` 等），另含 `configured`、`settings_version`、`index_ready`、`index_rebuild_required`、输入法行为配置（`translate_enabled`、热键、`rewrite_timeout_ms` 等） |
 | `PUT /config` | 增量保存配置：字段类型/范围/URL 安全校验后原子写入 `%LOCALAPPDATA%\wzz_rag\settings.json`（临时文件 + `os.replace`，ACL 限制当前用户），Key 框留空保留已存 Key；自动热更新运行时（重建 LLM/Embedding 客户端与 Pipeline，无需重启服务）；传 `{"reset_defaults": true}` 恢复默认 Ollama + `openbmb/minicpm5-2b`（保留 Key） |
 | `POST /config/verify` | 测试生成模型与 Embedding 连通性；支持 `{"target": "llm"|"embed"|"all"}` 与未保存的临时表单字段，返回 `{llm_ok, llm_message, embed_ok, embed_message}`，不回显 Key |
-| `GET /settings` | 单页本地 HTML 设置页（四组配置 + 首次初始化向导 + 测试连接 + 热键冲突提示 + 恢复默认） |
+| `GET /settings` | 单页本地 HTML 设置页（翡翠色主题与品牌 Logo、四组配置 + 首次初始化向导 + 测试连接 + 热键冲突提示 + 恢复默认）；`GET /logo.png`、`GET /favicon.ico` 提供 Logo 图标 |
 
 补充说明：
 
 - **配置优先级**：用户设置文件（`%LOCALAPPDATA%\wzz_rag\settings.json`） > 进程环境变量 > `wzz_rag/.env` > `config.yaml` > 代码默认值。可用环境变量 `WZZ_USER_CONFIG_DIR` 覆盖配置目录（测试与便携场景）。
 - **生成模型提供方**：新增 `llm_provider`（`ollama` / `openai`）与 `openai_base_url`、`openai_api_key`、`openai_model`、`openai_timeout`。`openai` 使用 `app/llm.py` 中新增的 `OpenAIClient`（兼容 `/chat/completions`，遇 400 自动去掉 `response_format` 重试，API Key 不进日志与异常信息）。`pipeline.health()` 会按当前提供方检查对应模型可用性。
-- **URL 安全校验**：`ollama_base_url`、`openai_base_url`、`siliconflow_embed_url` 仅允许 `https://` 或 `http://localhost` / `http://127.0.0.1`，防止明文 Key 经局域网 HTTP 外泄。
+- **URL 安全校验**：`ollama_base_url`、`ollama_embed_url`（本地 Ollama，不携带 Key）允许 `https://`、本机及局域网内网 HTTP 地址；携带 Key 的 `openai_base_url`、`siliconflow_embed_url` 仅允许 `https://` 或本机回环 HTTP（`http://localhost` / `http://127.0.0.1`），防止明文 Key 经局域网 HTTP 外泄。
 - **索引需重建检测**：直接对比 `index/word_set.json` 中记录的 `embedding_model` / `dimension` 与当前配置是否一致。执行 `scripts/build_index.py` 重建索引后标记自动消除。
 - **`/health` 扩展字段**：新增 `llm_provider`、`configured`、`settings_version`、`index_ready`、`index_rebuild_required`。
 - 对应单元测试：`tests/test_runtime_config.py`（全 Mock，不访问外网与 Ollama）。独立托盘工具见同级目录 `../wzz_tool/`，一键安装脚本见项目根目录 `install.bat`。

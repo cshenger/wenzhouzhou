@@ -33,8 +33,8 @@
 - **两种润色方式**
   - `Alt + Shift + Z`：润色**选中的文字**，完成后自动原位替换（期间切换窗口/光标移动则只放剪贴板，绝不乱打字）。
   - `Alt + Shift + X`：润色**剪贴板文本**，结果写回剪贴板，`Ctrl + V` 粘贴。
-- **开箱即用**：Release 提供预构建好的 30895 条成语向量索引，下载即用，**不需要自己重新向量化**；也支持自行重建。
-- **本地生成**：默认使用 [Ollama](https://ollama.com/) + `openbmb/minicpm5-2b`，文本不离开本机（仅查询向量需要调用 SiliconFlow Embedding 接口）。
+- **开箱即用**：`install.bat` 一键准备本地环境，自动检查/拉取本地嵌入模型并构建成语向量索引，无需申请 API Key。
+- **全链路本地**：默认生成与 Embedding 都走本地 [Ollama](https://ollama.com/)（`openbmb/minicpm5-2b` + `quentinz/bge-large-zh-v1.5`），文本与向量均不离开本机；也可在设置页切换 OpenAI 兼容大模型或 SiliconFlow 在线嵌入。
 - **可配置**：Ollama 模型/地址、OpenAI 兼容模型、端口、热键、超时等均可改；内置网页设置页，改完即时生效。
 - **成语接龙小游戏**：托盘右键菜单打开独立小窗口，纯本地成语词典对局，不调用大模型、不联网。
 - **轻量独立**：托盘工具是单文件 Python 脚本（纯标准库 + ctypes），不依赖 PIME/TSF，日志不记录你的输入内容。
@@ -47,7 +47,7 @@ flowchart LR
     B -->|Alt+Shift+Z| C[托盘工具 wzz_tool]
     C -->|Ctrl+C 取选区| D[本地 RAG 服务 :8765]
     D --> E[Ollama 归一化 / 选词 / 改写]
-    D --> F[SiliconFlow Embedding + Chroma 成语库]
+    D --> F[本地 Ollama Embedding + Chroma 成语库]
     E --> D
     F --> D
     D --> C
@@ -61,8 +61,8 @@ flowchart LR
 
 - **Windows 10 / 11**（托盘工具为 Windows 专用；RAG 服务本身可跨平台运行）
 - **Python 3.10 ~ 3.12**（安装时勾选 `Add python.exe to PATH`）
-- **[Ollama](https://ollama.com/download)** + 一个生成模型（默认 `openbmb/minicpm5-2b`，约 1.6GB）
-- **SiliconFlow API Key**：仅用于把查询文本转向量（Embedding），[免费申请](https://cloud.siliconflow.cn/)。若不想用外部服务，也可把 `llm_provider` 改成 OpenAI 兼容接口，但 Embedding 默认仍走 SiliconFlow。
+- **[Ollama](https://ollama.com/download)** + 生成模型（默认 `openbmb/minicpm5-2b`，约 1.6GB）+ 本地嵌入模型（默认 `quentinz/bge-large-zh-v1.5`，f16 约 651MB）
+- **无需 API Key**（默认全本地）。仅当主动在设置页或 `.env` 切换为 `EMBED_PROVIDER=siliconflow` 时才需申请 [SiliconFlow API Key](https://cloud.siliconflow.cn/)。
 
 ## 快速开始（推荐）
 
@@ -75,9 +75,9 @@ flowchart LR
 3. **双击 `install.bat`**（或在 PowerShell 执行 `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1`）。
    安装脚本会自动：
    - 在 `wzz_rag/.venv` 创建虚拟环境并安装依赖；
-   - 生成 `wzz_rag/.env`，引导填写 SiliconFlow API Key（可回车跳过，稍后在设置页填）；
-   - 检查 Ollama，询问是否 `ollama pull` 默认模型（可改模型名）；
-   - 从 GitHub Release 下载预构建向量索引 `chroma_db`（约 126MB）；
+   - 生成 `wzz_rag/.env`，默认写入 `EMBED_PROVIDER=ollama`（无需 SiliconFlow Key）；
+   - 检查 Ollama，询问是否 `ollama pull` 默认生成模型（可改模型名）与本地嵌入模型 `quentinz/bge-large-zh-v1.5`（约 651MB）；
+   - 若已有与本地嵌入模型匹配的索引则跳过，否则自动执行 `scripts/build_index.py` 本地建索引（约 3 万条，CPU 上约 20~40 分钟，可 Ctrl+C 后加 `--resume` 续做）；仅当 `.env` 中显式设 `EMBED_PROVIDER=siliconflow` 时才下载 GitHub Release 预构建索引；
    - 安装托盘工具、写入开机自启并启动。
 4. 安装完成后托盘出现图标（Win11 可能在「^」折叠区）。用任意输入法打一句话并选中，按 **`Alt + Shift + Z`** 试试。
 
@@ -133,16 +133,16 @@ flowchart LR
 
 > 早期 PIME 方案中通过输入 `cyjl` / `gg` 触发接龙；现在统一从托盘菜单进入，网页接口 `POST /game` 仍保留。
 
-### 设置页（模型 / Key / 端口）
+### 设置页（模型 / 检索 / 热键 / 端口）
 
-浏览器打开 `http://127.0.0.1:8765/settings`（或托盘右键「打开 RAG 设置页」）：
+浏览器打开 `http://127.0.0.1:8765/settings`（或托盘右键「打开 RAG 设置页」）。页面采用与成语接龙一致的浅翡翠主题并内嵌品牌 Logo（`images/logo.png`，通过 `/logo.png` 提供，兼容源码与安装目录）：
 
 - 生成模型（支持个性化深度配置）：
   - **常用预设一键填**：Ollama 本地、DeepSeek、Kimi、通义千问、智谱、硅基流动、OpenAI、OpenRouter、本地 LM Studio。
   - **Ollama 大/小模型自由选**：支持本机或局域网 Ollama 地址；点「拉取模型列表」即可下拉选择本机已安装模型（不限 2B 小模型，7B/14B/32B 等均可）；可调 `num_ctx`、`keep_alive`（大模型可设 `5m`/`0` 及时释放显存，`-1` 常驻）、超时、思考模式开关与思考额外 token 预算、JSON 格式开关、随机种子。
   - **在线 API**：Base URL、Key、模型名（同样支持拉取远端模型列表下拉选）、超时、`reasoning_effort` 推理强度。
   - **通用参数**：采样温度 `temperature` 与各阶段最大输出 token 均可在高级面板调整。
-- Embedding：SiliconFlow API Key、URL、模型名、维度（默认 `BAAI/bge-large-zh-v1.5` / 1024 维，与预构建索引对应）
+- Embedding / 检索：默认本地 Ollama（`EMBED_PROVIDER=ollama`，模型 `quentinz/bge-large-zh-v1.5` / 1024 维，无需 Key，URL 留空自动跟随上方 Ollama Base URL），也可切换 SiliconFlow API；检索参数 `top_k`（单路召回条数）与 `max_candidates`（送入选词候选上限）可直接在页面调整（修改这两项无需重建索引）
 - 测试连接：分别测试生成模型与 Embedding 连通性
 - 服务端口、健康状态
 - 设置保存在 `%LOCALAPPDATA%\wzz_rag\settings.json`（优先级最高，Key 仅存本机、界面只显示脱敏值）
@@ -154,8 +154,9 @@ flowchart LR
 也可以直接编辑 `wzz_rag/config.yaml` 或 `wzz_rag/.env`（优先级：用户设置 > 进程环境变量 > `.env` > `config.yaml` > 默认值）。最少只需要：
 
 ```dotenv
-# wzz_rag/.env
-SILICONFLOW_API_KEY=sk-你的key
+# wzz_rag/.env（默认本地 Ollama 嵌入，无需 SiliconFlow Key）
+EMBED_PROVIDER=ollama
+OLLAMA_EMBED_MODEL=quentinz/bge-large-zh-v1.5
 OLLAMA_MODEL=openbmb/minicpm5-2b
 ```
 
@@ -165,8 +166,10 @@ OLLAMA_MODEL=openbmb/minicpm5-2b
 | --- | --- | --- |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama 服务地址 |
 | `OLLAMA_MODEL` | `openbmb/minicpm5-2b` | 生成模型名（需先 `ollama pull`） |
-| `SILICONFLOW_API_KEY` | — | 必填，Embedding 查询用 |
-| `SILICONFLOW_EMBED_MODEL` | `BAAI/bge-large-zh-v1.5` | 必须与索引使用的模型一致 |
+| `EMBED_PROVIDER` | `ollama` | Embedding 提供方（`ollama` 本地 / `siliconflow` 在线） |
+| `OLLAMA_EMBED_MODEL` | `quentinz/bge-large-zh-v1.5` | 本地嵌入模型（必须与已建索引一致） |
+| `SILICONFLOW_API_KEY` | — | 仅 `EMBED_PROVIDER=siliconflow` 时必填 |
+| `SILICONFLOW_EMBED_MODEL` | `BAAI/bge-large-zh-v1.5` | SiliconFlow 嵌入模型（需与索引一致） |
 | `EMBED_DIMENSION` | `1024` | 必须与索引维度一致 |
 | `TOP_K` / `MAX_CANDIDATES` | `10` / `15` | 召回数量与候选上限 |
 | `LLM_PROVIDER` | `ollama` | `ollama` 或 `openai`（OpenAI 兼容接口） |
@@ -174,28 +177,28 @@ OLLAMA_MODEL=openbmb/minicpm5-2b
 
 ## 预构建索引与自行重建
 
-- **默认无需向量化**：`install.bat` / `scripts/download_index.py` 会从 GitHub Release 下载 `chroma_db.zip`（30895 条成语，`BAAI/bge-large-zh-v1.5` 1024 维）并校验 SHA256，解压到 `wzz_rag/chroma_db/`。词表 `wzz_rag/index/word_set.json` 随仓库提供。
+- **默认本地嵌入建索引**：当前默认 `EMBED_PROVIDER=ollama` + `quentinz/bge-large-zh-v1.5`，`install.bat` 会自动调用 `wzz_rag/scripts/build_index.py` 用本地模型生成向量索引（也可手动执行该命令；预构建索引是 SiliconFlow 向量，仅 `EMBED_PROVIDER=siliconflow` 时可直接使用）。
 - **想自己重新量化 / 换 Embedding 模型**：
   1. 克隆原始成语数据仓库 [chinese-xinhua](https://github.com/pwxcoo/chinese-xinhua) 到 `wenzhouzhou/chinese-xinhua`（或修改 `wzz_rag/.env` 的 `IDIOM_DATA_PATH` / `WORD_DATA_PATH`）；
   2. 在 `wzz_rag` 目录执行：
      ```powershell
      .\.venv\Scripts\python.exe scripts/build_index.py
      ```
-  3. 若换了 Embedding 模型/维度，同步修改 `.env` 的 `SILICONFLOW_EMBED_MODEL`、`EMBED_DIMENSION` 并在设置页保存。
+  3. 若换了 Embedding 模型/维度，在设置页「Embedding / 检索」同步修改模型与维度（本地 Ollama 改 `OLLAMA_EMBED_MODEL` / `ollama_embed_model`，SiliconFlow 改 `SILICONFLOW_EMBED_MODEL`）后保存；索引元数据会自动更新并消除「索引需重建」标记。
 
 ## 常见问题
 
 | 现象 | 处理 |
 | --- | --- |
 | 按热键提示「本地 RAG 服务未启动」 | 托盘右键「检查 / 拉起本地 RAG 服务」，或双击根目录 `start.bat`；若仍失败查看 `%LOCALAPPDATA%\wzz_tool\tool.log`、`rag_server.err.log` |
-| 服务起来了但润色报 502 / 提示 Embedding 错误 | `SILICONFLOW_API_KEY` 未填或无效；打开 `http://127.0.0.1:8765/settings` 填入并点「测试连接」 |
+| 服务起来了但润色报 502 / 提示 Embedding 错误 | 本地嵌入默认走 Ollama：确认 Ollama 已启动、`quentinz/bge-large-zh-v1.5` 已拉取且向量索引已用本地模型建过；在 `http://127.0.0.1:8765/settings` 点「测试 Embedding 连接」检查；若切到 SiliconFlow 则检查 Key |
 | `/health` 显示 `degraded`，提示未找到模型 | 执行 `ollama pull <你的模型>`，或在设置页把模型名改成 `ollama list` 里已有的模型 |
 | 想换更好的模型 | 在设置页修改 Ollama 模型名（或 `.env` 的 `OLLAMA_MODEL`），先 `ollama pull`；模型越强越慢，2B 约 2~6 秒 |
 | 热键没反应 / 与别的软件冲突 | 改 `%LOCALAPPDATA%\wzz_tool\settings.json` 里的热键并右键托盘「重新加载配置 / 热键」；冲突信息见 `tool_status.json` |
 | 托盘图标找不到 | Win11 在任务栏右下角「^」里，可拖出来固定 |
 | 润色时切换了窗口，结果没替换 | 设计如此：为避免乱打字，只把结果放剪贴板并提示，粘贴即可 |
 | 安装依赖失败 | 确认 Python 版本 3.10~3.12；可手动执行 `wzz_rag\.venv\Scripts\python.exe -m pip install -r wzz_rag\requirements.txt` |
-| 索引下载慢 / 失败 | 手动下载 Release 里的 `chroma_db.zip` 解压到 `wzz_rag\chroma_db\`，或运行 `python scripts/download_index.py --url <镜像地址>` |
+| 本地建索引中途中断 / 太慢 | 已入库批次自动落盘，运行 `.venv\Scripts\python.exe scripts\build_index.py --resume` 断点续做；SiliconFlow 预构建索引下载慢仅限 `EMBED_PROVIDER=siliconflow` 时使用 `download_index.py --url <镜像地址>` |
 | 想彻底卸载 | 双击 `uninstall.bat`（默认保留源码/虚拟环境/索引；加 `-RemoveEnv -RemoveIndex` 可一并删除） |
 
 更多 RAG 服务细节（接口、参数、评测、设计说明）见 [`wzz_rag/README.md`](wzz_rag/README.md)，托盘工具细节见 [`wzz_tool/README.md`](wzz_tool/README.md)。
@@ -204,7 +207,7 @@ OLLAMA_MODEL=openbmb/minicpm5-2b
 
 ```text
 wenzhouzhou/
-├── install.bat / install.ps1        # 一键安装（创建 venv、下载索引、配置、装托盘）
+├── install.bat / install.ps1        # 一键安装（创建 venv、拉取本地模型、建向量索引、配置、装托盘）
 ├── start.bat / start.ps1            # 启动托盘与本地 RAG 服务
 ├── uninstall.bat / uninstall.ps1    # 卸载托盘 / 自启 / 停止服务
 ├── images/logo.png
@@ -242,14 +245,14 @@ wzz_rag\.venv\Scripts\python.exe wzz_tool\wzz_tool.py --selftest
 - 托盘工具仅支持 Windows；只处理纯文本选区，单次上限 500 字。
 - 部分应用（如某些 Electron 应用）不提供光标位置，此时只校验前台窗口是否切换。
 - 原剪贴板如果不是文本（如图片），替换完成后无法恢复，会被清空。
-- 查询 Embedding 依赖 SiliconFlow 在线接口；本地 Ollama 只负责生成与选词。断网时无法润色。
+- 默认生成与查询 Embedding 均走本地 Ollama，断网也能润色（首次安装拉取模型与构建索引时需联网/本地数据）；仅手动切换到在线大模型或 SiliconFlow 嵌入时才需要外网。
 - 2B 小模型能力有限，复杂句子可能改写失败并回退为「不用成语的文雅改写」，或保留原句。
 
 ## 致谢
 
 - 成语原始数据：[chinese-xinhua](https://github.com/pwxcoo/chinese-xinhua)
 - 本地推理：[Ollama](https://ollama.com/)、[MiniCPM](https://github.com/OpenBMB/MiniCPM)
-- 向量检索：[ChromaDB](https://www.trychroma.com/)、[SiliconFlow](https://siliconflow.cn/)
+- 向量检索：[ChromaDB](https://www.trychroma.com/)，嵌入模型 [BGE (`bge-large-zh-v1.5`)](https://huggingface.co/BAAI/bge-large-zh-v1.5)（本地 Ollama 运行；可选 SiliconFlow 在线接口）
 
 ## 许可证
 

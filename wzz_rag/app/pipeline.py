@@ -203,15 +203,17 @@ class RewritePipeline:
             )
         validator = WordValidator.from_file(settings.word_set_abs)
         embedding = EmbeddingClient(
+            provider=settings.embed_provider,
             api_key=settings.siliconflow_api_key,
-            url=settings.siliconflow_embed_url,
-            model=settings.siliconflow_embed_model,
+            url=settings.effective_embed_url,
+            model=settings.effective_embed_model,
             dimension=settings.embed_dimension,
             batch_size=settings.embed_batch_size,
             timeout=settings.embed_timeout,
             max_retries=settings.embed_max_retries,
             backoff_base=settings.embed_backoff_base,
             max_input_chars=settings.embed_max_input_chars,
+            keep_alive=settings.ollama_keep_alive if settings.embed_provider == "ollama" else "",
         )
         vector_store = VectorStore(
             persist_dir=settings.chroma_dir_abs,
@@ -291,7 +293,7 @@ class RewritePipeline:
         return {
             "status": status,
             "model": active_model,
-            "embedding_model": self.settings.siliconflow_embed_model,
+            "embedding_model": self.settings.effective_embed_model,
             "chroma_collection": self.settings.chroma_collection,
             "indexed_count": indexed,
             "word_set_size": self.validator.size,

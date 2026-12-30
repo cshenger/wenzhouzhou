@@ -36,6 +36,11 @@ EDITABLE_FIELDS: set[str] = {
     "openai_timeout",
     "openai_reasoning_effort",
     "llm_temperature",
+    "embed_provider",
+    "ollama_embed_model",
+    "ollama_embed_url",
+    "top_k",
+    "max_candidates",
     "siliconflow_embed_url",
     "siliconflow_embed_model",
     "embed_dimension",
@@ -64,6 +69,8 @@ INT_RANGES: dict[str, tuple[int, int]] = {
     "server_port": (1024, 65535),
     "rewrite_timeout_ms": (3000, 15000),
     "embed_dimension": (64, 8192),
+    "top_k": (1, 100),
+    "max_candidates": (1, 50),
     "ollama_num_ctx": (512, 131072),
     "ollama_thinking_budget": (0, 32768),
     "ollama_seed": (-1, 2147483647),
@@ -86,6 +93,8 @@ STR_LIMITS: dict[str, int] = {
     "ollama_keep_alive": 20,
     "openai_base_url": 300,
     "openai_model": 120,
+    "ollama_embed_url": 300,
+    "ollama_embed_model": 120,
     "siliconflow_embed_url": 300,
     "siliconflow_embed_model": 120,
     "hotkey_toggle": 64,
@@ -224,6 +233,10 @@ def validate_overrides(
             if not isinstance(value, str) or value.strip().lower() not in {"", "low", "medium", "high"}:
                 raise ValueError("openai_reasoning_effort 只能是空、low、medium 或 high")
             cleaned[key] = value.strip().lower()
+        elif key == "embed_provider":
+            if not isinstance(value, str) or value.strip().lower() not in {"ollama", "siliconflow"}:
+                raise ValueError("embed_provider 只能是 ollama 或 siliconflow")
+            cleaned[key] = value.strip().lower()
         else:
             if not isinstance(value, str):
                 raise ValueError(f"{key} 必须是字符串")
@@ -233,9 +246,12 @@ def validate_overrides(
                 raise ValueError(f"{key} 长度不能超过 {limit} 字符")
             if key == "ollama_base_url" and s:
                 s = validate_ollama_url(s)
+            elif key == "ollama_embed_url" and s:
+                # 本地 Embedding 不携带 API Key，允许局域网 Ollama 地址；留空表示自动使用 ollama_base_url
+                s = validate_ollama_url(s)
             elif key in URL_FIELDS and s:
                 s = validate_service_url(s, key)
-            if key in {"ollama_base_url", "ollama_model", "loading_style", "hotkey_toggle", "hotkey_game"} and not s:
+            if key in {"ollama_base_url", "ollama_model", "ollama_embed_model", "loading_style", "hotkey_toggle", "hotkey_game"} and not s:
                 raise ValueError(f"{key} 不能为空")
             cleaned[key] = s
 
@@ -253,6 +269,13 @@ def validate_overrides(
         ollama_url = str(merged.get("ollama_base_url", "http://localhost:11434")).strip()
         validate_ollama_url(ollama_url)
 
+    # Embedding 提供方校验（与当前生效配置合并后判断）
+    base_full = Settings(**{**Settings().model_dump(), **merged}).model_dump()
+    if base_full["embed_provider"] == "ollama":
+        validate_ollama_url(str(base_full["ollama_embed_url"] or base_full["ollama_base_url"]))
+    else:
+        validate_service_url(str(base_full["siliconflow_embed_url"]), "siliconflow_embed_url")
+
     # 修改 Embedding 模型或维度时，持久化「需重建索引」标记
     return cleaned, meta
 
@@ -266,7 +289,7 @@ def compute_index_rebuild_required(settings: Settings) -> bool:
             if isinstance(data, dict):
                 idx_model = data.get("embedding_model")
                 idx_dim = data.get("dimension")
-                if idx_model and idx_model != settings.siliconflow_embed_model:
+                if idx_model and idx_model != settings.effective_embed_model:
                     return True
                 if isinstance(idx_dim, int) and idx_dim != int(settings.embed_dimension):
                     return True
@@ -293,7 +316,7 @@ def build_public_config(
     openai_key = settings.openai_api_key
 
     return {
-        "configured": bool(embed_key.strip()),
+        "configured": settings.embedding_configured(),
         "settings_version": int(meta.get("settings_version", 1)),
         "index_ready": index_ready,
         "index_rebuild_required": compute_index_rebuild_required(settings),
@@ -358,10 +381,15 @@ def build_public_config(
         "openai_reasoning_effort": settings.openai_reasoning_effort,
         "has_openai_api_key": bool(openai_key.strip()),
         "openai_api_key_masked": mask_secret(openai_key),
+        "embed_provider": settings.embed_provider,
+        "ollama_embed_url": settings.ollama_embed_url,
+        "ollama_embed_model": settings.ollama_embed_model,
         "siliconflow_embed_url": settings.siliconflow_embed_url,
         "siliconflow_embed_model": settings.siliconflow_embed_model,
         "embed_dimension": settings.embed_dimension,
         "embed_timeout": settings.embed_timeout,
+        "top_k": settings.top_k,
+        "max_candidates": settings.max_candidates,
         "server_port": settings.server_port,
         "translate_enabled": settings.translate_enabled,
         "hotkey_toggle": settings.hotkey_toggle,
@@ -498,17 +526,19 @@ def verify_connections(settings: Settings, target: str = "all") -> dict[str, Any
     if target != "llm":
       try:
         embed_client = EmbeddingClient(
+            provider=settings.embed_provider,
             api_key=settings.siliconflow_api_key,
-            url=settings.siliconflow_embed_url,
-            model=settings.siliconflow_embed_model,
+            url=settings.effective_embed_url,
+            model=settings.effective_embed_model,
             dimension=settings.embed_dimension,
             timeout=min(settings.embed_timeout, 20.0),
             max_retries=0,
+            keep_alive=settings.ollama_keep_alive if settings.embed_provider == "ollama" else "",
         )
         vec = embed_client.embed_one("连接测试")
         if len(vec) == settings.embed_dimension:
             embed_ok = True
-            embed_message = f"Embedding 连接正常（{settings.siliconflow_embed_model}，{len(vec)} 维）"
+            embed_message = f"Embedding 连接正常（{settings.effective_embed_model}，{len(vec)} 维）"
         else:
             embed_message = f"Embedding 维度不符：期望 {settings.embed_dimension}，实际 {len(vec)}"
       except Exception as exc:

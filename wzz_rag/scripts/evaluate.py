@@ -221,7 +221,7 @@ def main() -> int:
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "eval_file": str(eval_path),
         "model": settings.ollama_model,
-        "embedding_model": settings.siliconflow_embed_model,
+        "embedding_model": settings.effective_embed_model,
         "top_k": settings.top_k,
         "max_candidates": settings.max_candidates,
         "summary": summary,

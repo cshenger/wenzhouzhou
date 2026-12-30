@@ -144,7 +144,7 @@ def test_put_config_validation_and_safe_urls(make_settings):
 def test_index_rebuild_required_detected_from_word_set(make_settings, tmp_path):
     ws = tmp_path / "word_set.json"
     ws.write_text(json.dumps({"embedding_model": "BAAI/bge-large-zh-v1.5", "dimension": 1024}), encoding="utf-8")
-    settings = make_settings(word_set_path=ws)
+    settings = make_settings(word_set_path=ws, embed_provider="siliconflow")
     client, _, _ = make_client(settings)
     with client:
         assert client.get("/config").json()["index_rebuild_required"] is False
@@ -154,6 +154,27 @@ def test_index_rebuild_required_detected_from_word_set(make_settings, tmp_path):
         # 模拟用户重新执行 build_index.py 更新了 word_set.json 元数据
         ws.write_text(json.dumps({"embedding_model": "BAAI/bge-large-zh-v1.5", "dimension": 768}), encoding="utf-8")
         assert client.get("/config").json()["index_rebuild_required"] is False
+
+
+def test_local_embed_provider_requires_no_key_and_flags_stale_index(make_settings, tmp_path):
+    ws = tmp_path / "word_set.json"
+    # 预构建索引记录的是 SiliconFlow 模型，切到本地 Ollama 默认模型后必须提示重建索引
+    ws.write_text(json.dumps({"embedding_model": "BAAI/bge-large-zh-v1.5", "dimension": 1024}), encoding="utf-8")
+    settings = make_settings(word_set_path=ws, siliconflow_api_key="", embed_provider="ollama")
+    client, _, _ = make_client(settings)
+    with client:
+        cfg = client.get("/config").json()
+        assert cfg["configured"] is True
+        assert cfg["embed_provider"] == "ollama"
+        assert cfg["index_rebuild_required"] is True
+        # 切回 siliconflow 模型名后不再判定为不一致（此处改用 ollama_embed_model 模拟已重建）
+        ws.write_text(
+            json.dumps({"embedding_model": "quentinz/bge-large-zh-v1.5", "dimension": 1024}),
+            encoding="utf-8",
+        )
+        assert client.get("/config").json()["index_rebuild_required"] is False
+        # 非法 embed_provider 拒绝保存
+        assert client.put("/config", json={"embed_provider": "unknown"}).status_code == 400
 
 
 def test_reset_defaults_returns_ollama_default_and_keeps_key(make_settings):
@@ -206,8 +227,27 @@ def test_settings_html_served(make_settings):
         r = client.get("/settings")
         assert r.status_code == 200
         assert "text/html" in r.headers["content-type"]
-        for kw in ("文绉绉 · 设置", "SiliconFlow API Key", "/config/verify", "文绉绉翻译", "成语接龙热键", "恢复默认设置"):
+        for kw in (
+            "文绉绉 · 设置", "SiliconFlow API Key", "/config/verify", "文绉绉翻译", "成语接龙热键",
+            "恢复默认设置", "/logo.png", 'id="top_k"', 'id="max_candidates"', "#1F8465",
+        ):
             assert kw in r.text
+        logo = client.get("/logo.png")
+        assert logo.status_code == 200
+        assert logo.headers["content-type"] == "image/png"
+
+
+def test_put_config_top_k_and_max_candidates(make_settings):
+    settings = make_settings()
+    client, _, _ = make_client(settings)
+    with client:
+        assert client.get("/config").json()["top_k"] == 10
+        r = client.put("/config", json={"top_k": 12, "max_candidates": 8})
+        assert r.status_code == 200
+        assert r.json()["top_k"] == 12
+        assert r.json()["max_candidates"] == 8
+        assert client.put("/config", json={"top_k": 0}).status_code == 400
+        assert client.put("/config", json={"max_candidates": 200}).status_code == 400
 
 
 def test_health_has_new_fields(make_settings):

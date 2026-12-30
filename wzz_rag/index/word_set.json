@@ -1,8 +1,8 @@
 {
  "version": 1,
- "built_at": "2026-12-28T00:33:21.369565+00:00",
+ "built_at": "2026-12-30T06:40:16.953083+00:00",
  "collection": "idiom_rewrite",
- "embedding_model": "BAAI/bge-large-zh-v1.5",
+ "embedding_model": "quentinz/bge-large-zh-v1.5",
  "dimension": 1024,
  "limit": null,
  "partial": false,

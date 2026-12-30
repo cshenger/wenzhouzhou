@@ -1,10 +1,10 @@
-"""SiliconFlow Embedding 客户端（OpenAI 兼容 POST /embeddings）。
+"""Embedding 客户端：默认本地 Ollama（POST /api/embed），兼容 SiliconFlow（POST /v1/embeddings）。
 
 要点：
 - 批量请求（batch <= 32），网络错误 / 429 / 5xx 自动重试（最多 2 次，指数退避）
 - 校验返回条数与向量维度
 - 超长文本按头部截断（成语 + 释义核心在 document 前部，不会被截掉）
-- API Key 只放在请求头，不写日志、不出现在异常信息里
+- API Key 只放在请求头（仅 SiliconFlow 需要），不写日志、不出现在异常信息里
 """
 from __future__ import annotations
 
@@ -22,8 +22,8 @@ class EmbeddingError(RuntimeError):
 class EmbeddingClient:
     def __init__(
         self,
-        api_key: str,
-        url: str = "https://api.siliconflow.cn/v1/embeddings",
+        api_key: str = "",
+        url: str = "",
         model: str = "BAAI/bge-large-zh-v1.5",
         dimension: int = 1024,
         batch_size: int = 32,
@@ -31,22 +31,32 @@ class EmbeddingClient:
         max_retries: int = 2,
         backoff_base: float = 0.5,
         max_input_chars: int = 480,
+        provider: str = "siliconflow",
+        keep_alive: str = "",
         client: httpx.Client | None = None,
         sleep_fn: Callable[[float], None] = time.sleep,
     ) -> None:
-        if not api_key or not api_key.strip():
+        self.provider = (provider or "siliconflow").strip().lower()
+        if self.provider not in {"ollama", "siliconflow"}:
+            raise EmbeddingError(f"未知 Embedding provider：{provider}")
+        if self.provider == "siliconflow" and (not api_key or not api_key.strip()):
             raise EmbeddingError(
-                "SILICONFLOW_API_KEY 未配置，请在 wzz_rag/.env 中设置后重试"
+                "SILICONFLOW_API_KEY 未配置，请在 wzz_rag/.env 中设置后重试（或将 EMBED_PROVIDER 设为 ollama）"
             )
-        if not url:
+        if self.provider == "ollama":
+            url = self._normalize_ollama_url(url)
+            if not model or not model.strip():
+                raise EmbeddingError("OLLAMA_EMBED_MODEL 未配置")
+        elif not url:
             raise EmbeddingError("SILICONFLOW_EMBED_URL 未配置")
         if dimension <= 0:
             raise EmbeddingError("EMBED_DIMENSION 必须为正整数")
         if not 1 <= batch_size <= 32:
             raise EmbeddingError("EMBED_BATCH_SIZE 必须在 1~32 之间（bge-large-zh-v1.5 限制）")
 
-        self._api_key = api_key.strip()
+        self._api_key = (api_key or "").strip()
         self.url = url
+        self.keep_alive = keep_alive
         self.model = model
         self.dimension = dimension
         self.batch_size = batch_size
@@ -117,18 +127,31 @@ class EmbeddingClient:
         self.close()
 
     # ------------------------------------------------------------------ 内部实现
+    @staticmethod
+    def _normalize_ollama_url(url: str) -> str:
+        s = (url or "http://localhost:11434").strip().rstrip("/")
+        if not s.endswith("/api/embed"):
+            s = f"{s}/api/embed"
+        return s
+
     def _headers(self) -> dict[str, str]:
-        return {
-            "Authorization": f"Bearer {self._api_key}",
-            "Content-Type": "application/json",
-        }
+        headers = {"Content-Type": "application/json"}
+        if self.provider == "siliconflow":
+            headers["Authorization"] = f"Bearer {self._api_key}"
+        return headers
 
     def _request_batch(self, texts: list[str]) -> list[list[float]]:
-        payload = {
-            "model": self.model,
-            "input": texts,
-            "encoding_format": "float",
-        }
+        if self.provider == "ollama":
+            payload: dict[str, Any] = {"model": self.model, "input": texts}
+            if self.keep_alive:
+                payload["keep_alive"] = self.keep_alive
+        else:
+            payload = {
+                "model": self.model,
+                "input": texts,
+                "encoding_format": "float",
+            }
+        label = self._label()
         last_error: EmbeddingError | None = None
 
         for attempt in range(self.max_retries + 1):
@@ -141,12 +164,12 @@ class EmbeddingClient:
                 )
             except httpx.TimeoutException:
                 last_error = EmbeddingError(
-                    f"SiliconFlow Embedding 请求超时（>{self.timeout}s）"
+                    f"{label} 请求超时（>{self.timeout}s）"
                 )
             except httpx.HTTPError as exc:
                 # 只记录异常类型，避免请求头等细节进入日志
                 last_error = EmbeddingError(
-                    f"SiliconFlow Embedding 网络错误：{type(exc).__name__}"
+                    f"{label} 网络错误：{type(exc).__name__}"
                 )
             else:
                 status = resp.status_code
@@ -155,12 +178,12 @@ class EmbeddingClient:
                 snippet = self._safe_body(resp)
                 if status == 429 or status >= 500:
                     last_error = EmbeddingError(
-                        f"SiliconFlow Embedding 服务异常（HTTP {status}）：{snippet}"
+                        f"{label} 服务异常（HTTP {status}）：{snippet}"
                     )
                 else:
                     # 4xx（除 429）属于配置/请求错误，重试无意义
                     raise EmbeddingError(
-                        f"SiliconFlow Embedding 请求被拒绝（HTTP {status}）：{snippet}"
+                        f"{label} 请求被拒绝（HTTP {status}）：{snippet}"
                     )
 
             if attempt < self.max_retries:
@@ -177,11 +200,29 @@ class EmbeddingClient:
         assert last_error is not None
         raise EmbeddingError(f"Embedding 重试 {self.max_retries} 次后仍失败：{last_error}")
 
+    def _label(self) -> str:
+        return "Ollama Embedding" if self.provider == "ollama" else "SiliconFlow Embedding"
+
     def _parse_response(self, resp: httpx.Response, expected_count: int) -> list[list[float]]:
+        label = self._label()
         try:
             body = resp.json()
         except ValueError as exc:
-            raise EmbeddingError("SiliconFlow Embedding 返回了非 JSON 响应") from exc
+            raise EmbeddingError(f"{label} 返回了非 JSON 响应") from exc
+
+        if self.provider == "ollama":
+            raw_list = body.get("embeddings") if isinstance(body, dict) else None
+            if not isinstance(raw_list, list):
+                raise EmbeddingError(f"{label} 响应缺少 embeddings 字段（请确认 Ollama 已启动且模型已拉取）")
+            if len(raw_list) != expected_count:
+                raise EmbeddingError(f"{label} 返回条数不符：期望 {expected_count}，实际 {len(raw_list)}")
+            vectors: list[list[float]] = []
+            for emb in raw_list:
+                if not isinstance(emb, list) or len(emb) != self.dimension:
+                    got = len(emb) if isinstance(emb, list) else "N/A"
+                    raise EmbeddingError(f"Embedding 维度不符：期望 {self.dimension}，实际 {got}")
+                vectors.append([float(x) for x in emb])
+            return vectors
 
         data = body.get("data") if isinstance(body, dict) else None
         if not isinstance(data, list):

@@ -2,9 +2,10 @@
 #
 # 做的事情：
 #   1. 找到 Python 3.10~3.12，在 wzz_rag/.venv 创建虚拟环境并安装依赖
-#   2. 生成 wzz_rag/.env，引导填写 SiliconFlow API Key（用于向量检索）
-#   3. 检查 Ollama，必要时引导拉取生成模型（默认 openbmb/minicpm5-2b）
-#   4. 下载预构建好的成语向量索引 chroma_db（无需自己重新向量化）
+#   2. 生成 wzz_rag/.env，默认使用本地 Ollama 嵌入（无需 SiliconFlow Key）
+#   3. 检查 Ollama，必要时引导拉取生成模型（默认 openbmb/minicpm5-2b）与本地嵌入模型（quentinz/bge-large-zh-v1.5）
+#   4. 准备成语向量索引：本地嵌入模型用 scripts/build_index.py 本地建索引；
+#      仅当 EMBED_PROVIDER=siliconflow 时才下载 Release 预构建索引
 #   5. 安装并启动独立托盘工具 wzz_tool（开机自启 + 全局热键）
 #
 # 用法：
@@ -14,7 +15,7 @@
 # 可选参数：
 #   -Model <name>    指定 Ollama 模型（写入 .env 的 OLLAMA_MODEL）
 #   -NoPrompt        不进行交互提问（使用默认值 / 环境变量）
-#   -SkipIndex       跳过下载预构建索引
+#   -SkipIndex       跳过向量索引准备（本地建索引或预构建索引下载）
 #   -SkipTool        跳过安装托盘工具
 #   -NoStart         安装完成后不自动启动托盘（仅 -SkipTool 时生效）
 param(
@@ -141,22 +142,36 @@ function Set-EnvValue([string]$path, [string]$key, [string]$value) {
     [System.IO.File]::WriteAllLines($path, $out, $utf8NoBom)
 }
 
-$sfKey = Get-EnvValue $envFile "SILICONFLOW_API_KEY"
-$sfKeyLooksPlaceholder = (-not $sfKey) -or ($sfKey -like "sk-xxx*")
-if ($sfKeyLooksPlaceholder) {
-    if (-not $NoPrompt) {
-        Write-Host "SiliconFlow API Key 用于把输入句子转向量（检索成语用），在 https://cloud.siliconflow.cn/ 免费申请。" -ForegroundColor Yellow
-        $inputKey = Read-Host "请输入 SILICONFLOW_API_KEY（直接回车跳过，稍后可在设置页填写）"
-        if ($inputKey -and $inputKey.Trim()) {
-            Set-EnvValue $envFile "SILICONFLOW_API_KEY" $inputKey.Trim()
-            $sfKey = $inputKey.Trim()
+$embedProvider = Get-EnvValue $envFile "EMBED_PROVIDER"
+if (-not $embedProvider) {
+    $embedProvider = "ollama"
+    Set-EnvValue $envFile "EMBED_PROVIDER" $embedProvider
+}
+$embedProvider = $embedProvider.ToLowerInvariant()
+
+if ($embedProvider -eq "siliconflow") {
+    Write-Host "当前 EMBED_PROVIDER=siliconflow，使用在线 SiliconFlow 嵌入。"
+    $sfKey = Get-EnvValue $envFile "SILICONFLOW_API_KEY"
+    $sfKeyLooksPlaceholder = (-not $sfKey) -or ($sfKey -like "sk-xxx*")
+    if ($sfKeyLooksPlaceholder) {
+        if (-not $NoPrompt) {
+            Write-Host "SiliconFlow API Key 用于把输入句子转向量（检索成语用），在 https://cloud.siliconflow.cn/ 免费申请。" -ForegroundColor Yellow
+            $inputKey = Read-Host "请输入 SILICONFLOW_API_KEY（直接回车跳过，稍后可在设置页填写）"
+            if ($inputKey -and $inputKey.Trim()) {
+                Set-EnvValue $envFile "SILICONFLOW_API_KEY" $inputKey.Trim()
+                $sfKey = $inputKey.Trim()
+            }
         }
-    }
-    if ((-not $sfKey) -or ($sfKey -like "sk-xxx*")) {
-        Write-Host "WARN: 尚未配置 SILICONFLOW_API_KEY。安装完成后请打开设置页 http://127.0.0.1:8765/settings 填写。" -ForegroundColor Yellow
+        if ((-not $sfKey) -or ($sfKey -like "sk-xxx*")) {
+            Write-Host "WARN: 尚未配置 SILICONFLOW_API_KEY。安装完成后请打开设置页 http://127.0.0.1:8765/settings 填写。" -ForegroundColor Yellow
+        }
+    } else {
+        Write-Host "已检测到 SILICONFLOW_API_KEY（保持不变）"
     }
 } else {
-    Write-Host "已检测到 SILICONFLOW_API_KEY（保持不变）"
+    $embedProvider = "ollama"
+    Set-EnvValue $envFile "EMBED_PROVIDER" "ollama"
+    Write-Host "使用本地 Ollama 进行向量嵌入（无需 SiliconFlow API Key，数据不出本机）。"
 }
 
 $defaultModel = "openbmb/minicpm5-2b"
@@ -182,74 +197,119 @@ if ($Model) {
 Write-Host "当前 Ollama 模型：$modelToUse"
 
 # ---------------------------------------------------------------- 3. Ollama
-Write-Step "3/5 检查 Ollama 与生成模型"
+Write-Step "3/5 检查 Ollama 与本地模型"
 
 $ollamaBase = Get-EnvValue $envFile "OLLAMA_BASE_URL"
 if (-not $ollamaBase) { $ollamaBase = "http://localhost:11434" }
-$modelBase = $modelToUse
-if ($modelBase -notmatch ":") { $modelBase = "$modelBase`:latest" }
 
-$modelExists = $false
-$ollamaReachable = $false
-try {
-    $tags = Invoke-RestMethod ("$ollamaBase/api/tags") -TimeoutSec 3
-    $ollamaReachable = $true
+function Test-OllamaModelExists([string]$name) {
+    try {
+        $tags = Invoke-RestMethod ("$ollamaBase/api/tags") -TimeoutSec 3
+    } catch {
+        return @{ Reachable = $false; Exists = $false }
+    }
+    $wanted = $name
+    if ($wanted -notmatch ":") { $wanted = "${wanted}:latest" }
     foreach ($m in @($tags.models)) {
         $n = [string]$m.name
-        if ($n -eq $modelToUse -or $n -eq $modelBase -or $n -like "$modelToUse*" -or $n -like "$modelBase*") {
-            $modelExists = $true
-            break
+        if ($n -eq $name -or $n -eq $wanted) {
+            return @{ Reachable = $true; Exists = $true }
         }
     }
-} catch { }
+    return @{ Reachable = $true; Exists = $false }
+}
 
-if (-not $ollamaReachable) {
-    Write-Host "WARN: 无法连接 Ollama（$ollamaBase）。请先安装/启动 Ollama：https://ollama.com/download" -ForegroundColor Yellow
-    Write-Host "      启动后执行：ollama pull $modelToUse"
-} elseif ($modelExists) {
-    Write-Host "模型已存在：$modelToUse"
-} else {
+function Ensure-OllamaModel([string]$name, [string]$sizeDesc) {
+    $st = Test-OllamaModelExists $name
+    if (-not $st.Reachable) {
+        Write-Host "WARN: 无法连接 Ollama（$ollamaBase）。请先安装/启动 Ollama：https://ollama.com/download" -ForegroundColor Yellow
+        Write-Host "      启动后执行：ollama pull $name"
+        return
+    }
+    if ($st.Exists) {
+        Write-Host "模型已存在：$name"
+        return
+    }
     $ollamaCmd = Get-Command ollama.exe -ErrorAction SilentlyContinue
     if (-not $ollamaCmd) {
-        Write-Host "WARN: 未检测到模型 $modelToUse，且找不到 ollama 命令。请安装 Ollama 后执行：ollama pull $modelToUse" -ForegroundColor Yellow
+        Write-Host "WARN: 未检测到模型 $name，且找不到 ollama 命令。请安装 Ollama 后执行：ollama pull $name" -ForegroundColor Yellow
+        return
+    }
+    Write-Host "未检测到模型 $name（$sizeDesc）。" -ForegroundColor Yellow
+    $doPull = $true
+    if (-not $NoPrompt) {
+        $ans = Read-Host "是否现在执行 ollama pull $name ？[Y/n]"
+        if ($ans -match '^[nN]') { $doPull = $false }
+    }
+    if ($doPull) {
+        Write-Host "正在拉取模型 $name（耗时取决于网速）..."
+        & $ollamaCmd.Source pull $name
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "WARN: 模型拉取失败，可稍后手动执行：ollama pull $name" -ForegroundColor Yellow
+        }
     } else {
-        Write-Host "未检测到模型 $modelToUse（约 1.6GB）。" -ForegroundColor Yellow
-        $doPull = $true
-        if (-not $NoPrompt) {
-            $ans = Read-Host "是否现在执行 ollama pull $modelToUse ？[Y/n]"
-            if ($ans -match '^[nN]') { $doPull = $false }
-        }
-        if ($doPull) {
-            Write-Host "正在拉取模型（耗时取决于网速）..."
-            & $ollamaCmd.Source pull $modelToUse
-            if ($LASTEXITCODE -ne 0) {
-                Write-Host "WARN: 模型拉取失败，可稍后手动执行：ollama pull $modelToUse" -ForegroundColor Yellow
-            }
-        } else {
-            Write-Host "已跳过模型拉取；使用前请手动执行：ollama pull $modelToUse"
-        }
+        Write-Host "已跳过模型拉取；使用前请手动执行：ollama pull $name"
     }
 }
 
-# ---------------------------------------------------------------- 4. 预构建索引
-Write-Step "4/5 准备预构建向量索引"
+Ensure-OllamaModel $modelToUse "约 1.6GB"
+
+$embedModelName = "quentinz/bge-large-zh-v1.5"
+if ($embedProvider -eq "ollama") {
+    $embedModelName = Get-EnvValue $envFile "OLLAMA_EMBED_MODEL"
+    if (-not $embedModelName) {
+        $embedModelName = "quentinz/bge-large-zh-v1.5"
+        Set-EnvValue $envFile "OLLAMA_EMBED_MODEL" $embedModelName
+    }
+    Ensure-OllamaModel $embedModelName "本地嵌入模型 f16，约 651MB"
+}
+
+# ---------------------------------------------------------------- 4. 向量索引
+Write-Step "4/5 准备成语向量索引"
 
 $chromaDir = Join-Path $rag "chroma_db"
-if (Test-Path (Join-Path $chromaDir "chroma.sqlite3")) {
-    Write-Host "已存在索引：$chromaDir（跳过下载）"
-} elseif ($SkipIndex) {
-    Write-Host "已跳过索引下载；使用前请执行：`"$venvPy`" `"$rag\scripts\download_index.py`""
+$wordSet = Join-Path $rag "index\word_set.json"
+
+if ($embedProvider -eq "ollama") {
+    $indexReady = $false
+    if ((Test-Path (Join-Path $chromaDir "chroma.sqlite3")) -and (Test-Path $wordSet)) {
+        try {
+            $ws = Get-Content $wordSet -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($ws.embedding_model -eq $embedModelName -and -not $ws.partial -and $ws.count -gt 0) {
+                $indexReady = $true
+            }
+        } catch { }
+    }
+    if ($indexReady) {
+        Write-Host "已存在与本地嵌入模型 $embedModelName 匹配的完整索引，跳过建索引。"
+    } elseif ($SkipIndex) {
+        Write-Host "已跳过本地索引构建；使用前请执行：" -ForegroundColor Yellow
+        Write-Host "      `"$venvPy`" `"$rag\scripts\build_index.py`""
+    } else {
+        Write-Host "使用本地 Ollama 模型 $embedModelName 构建向量索引（约 3 万条成语，CPU 上可能需 20~40 分钟）。"
+        Write-Host "可随时 Ctrl+C 中断，之后加 --resume 断点续做。"
+        & $venvPy (Join-Path $rag "scripts\build_index.py")
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "WARN: 本地向量索引未完整构建完成。可稍后重新执行：" -ForegroundColor Yellow
+            Write-Host "      `"$venvPy`" `"$rag\scripts\build_index.py`"（或加 --resume 续做）"
+        }
+    }
 } else {
-    & $venvPy (Join-Path $rag "scripts\download_index.py")
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "WARN: 预构建索引下载失败。可稍后重试：" -ForegroundColor Yellow
-        Write-Host "      `"$venvPy`" `"$rag\scripts\download_index.py`""
+    if (Test-Path (Join-Path $chromaDir "chroma.sqlite3")) {
+        Write-Host "已存在索引：$chromaDir（跳过下载）"
+    } elseif ($SkipIndex) {
+        Write-Host "已跳过索引下载；使用前请执行：`"$venvPy`" `"$rag\scripts\download_index.py`""
+    } else {
+        & $venvPy (Join-Path $rag "scripts\download_index.py")
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "WARN: 预构建索引下载失败。可稍后重试：" -ForegroundColor Yellow
+            Write-Host "      `"$venvPy`" `"$rag\scripts\download_index.py`""
+        }
     }
 }
 
-$wordSet = Join-Path $rag "index\word_set.json"
 if (-not (Test-Path $wordSet)) {
-    Write-Host "WARN: 缺少词表 $wordSet（正常随仓库提供；如丢失可运行 scripts\build_index.py 重建）" -ForegroundColor Yellow
+    Write-Host "WARN: 缺少词表 $wordSet（如丢失可运行 scripts\build_index.py 重建）" -ForegroundColor Yellow
 }
 
 # ---------------------------------------------------------------- 5. 托盘工具
@@ -296,7 +356,7 @@ if ($healthy) {
     $h = Invoke-RestMethod ("http://127.0.0.1:$port/health") -TimeoutSec 3
     Write-Host "本地 RAG 服务已就绪：http://127.0.0.1:$port/health（status=$($h.status)，索引=$($h.indexed_count) 条）" -ForegroundColor Green
 } else {
-    Write-Host "本地 RAG 服务尚未就绪（可能仍在启动，或需要先配置 SiliconFlow Key / Ollama）。" -ForegroundColor Yellow
+    Write-Host "本地 RAG 服务尚未就绪（可能仍在启动、Ollama 未运行，或向量索引尚未构建完成）。" -ForegroundColor Yellow
     Write-Host "  1) 双击项目根目录的 start.bat 重新启动"
     Write-Host "  2) 打开设置页检查配置：http://127.0.0.1:$port/settings"
     Write-Host "  3) 查看日志：%LOCALAPPDATA%\wzz_tool\tool.log、rag_server.err.log"
@@ -307,6 +367,6 @@ Write-Host "安装完成！使用方式：" -ForegroundColor Green
 Write-Host "  1. 用任意输入法正常打字，选中句子"
 Write-Host "  2. 按 Alt+Shift+Z：自动润色并原位替换（默认热键，可改）"
 Write-Host "  3. 按 Alt+Shift+X：润色剪贴板文本并写回剪贴板，Ctrl+V 粘贴"
-Write-Host "  4. 托盘图标右键：检查/拉起 RAG、打开设置页（模型 / Key）、修改热键配置"
+Write-Host "  4. 托盘图标右键：检查/拉起 RAG、打开设置页（模型 / 检索 / 热键）、修改热键配置"
 Write-Host "  设置页：http://127.0.0.1:$port/settings"
 Write-Host "  热键配置：%LOCALAPPDATA%\wzz_tool\settings.json（改完右键托盘「重新加载配置 / 热键」）"

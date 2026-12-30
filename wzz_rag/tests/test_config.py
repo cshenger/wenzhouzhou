@@ -52,3 +52,19 @@ def test_chain_data_path_is_self_contained():
     s = Settings()
     assert s.idiom_chain_path_abs.is_relative_to(PROJECT_ROOT)
     assert s.idiom_chain_path_abs.is_file()
+
+
+def test_default_embed_provider_is_local_ollama():
+    s = Settings(ollama_base_url="http://localhost:11434")
+    assert s.embed_provider == "ollama"
+    assert s.effective_embed_model == "quentinz/bge-large-zh-v1.5"
+    assert s.effective_embed_url == "http://localhost:11434/api/embed"
+    assert s.embedding_configured() is True
+
+
+def test_embed_provider_switch_to_siliconflow():
+    s = Settings(embed_provider="siliconflow", siliconflow_api_key="sk-x")
+    assert s.effective_embed_model == "BAAI/bge-large-zh-v1.5"
+    assert s.effective_embed_url == "https://api.siliconflow.cn/v1/embeddings"
+    assert s.embedding_configured() is True
+    assert Settings(embed_provider="siliconflow", siliconflow_api_key="").embedding_configured() is False

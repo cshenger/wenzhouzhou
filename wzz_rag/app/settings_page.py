@@ -7,66 +7,82 @@ SETTINGS_HTML = r"""<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>文绉绉 · 设置</title>
+<link rel="icon" type="image/png" href="/logo.png">
 <style>
-  :root { --primary:#2b6cb0; --bg:#f5f7fa; --card:#fff; --border:#e2e8f0; --text:#1a202c; --muted:#718096; }
+  /* 与成语接龙窗口一致的翡翠色系，并加深文字保证小字号对比度 */
+  :root {
+    --bg:#F0F9F4; --card:#FCFFFD; --border:#B5E3CE;
+    --header-bg:#CFF0DF; --header-fg:#124B38;
+    --text:#1D342B; --label:#285140; --muted:#3E6655;
+    --primary:#1F8465; --primary-hover:#176B51;
+    --subtle-bg:#E6F5ED; --input-border:#A3D6BE;
+  }
   * { box-sizing: border-box; }
-  body { margin:0; font-family:"Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif; background:var(--bg); color:var(--text); line-height:1.55; }
-  header { background:#1a365d; color:#fff; padding:18px 28px; display:flex; align-items:baseline; gap:14px; }
-  header h1 { margin:0; font-size:20px; }
-  header span { font-size:13px; opacity:.85; }
+  body { margin:0; font-family:"Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif; background:var(--bg); color:var(--text); line-height:1.6; }
+  header { background:var(--header-bg); color:var(--header-fg); padding:16px 28px; border-bottom:1px solid var(--border); display:flex; align-items:center; gap:14px; }
+  header .brand-logo { width:52px; height:52px; object-fit:contain; flex-shrink:0; filter:drop-shadow(0 1px 2px rgba(18,75,56,.12)); }
+  header h1 { margin:0; font-size:22px; letter-spacing:.5px; color:var(--header-fg); }
+  header .subtitle { font-size:13px; color:#285D48; margin-top:2px; }
   main { max-width:960px; margin:22px auto 0; padding:0 16px 130px; }
-  .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:20px 22px; margin-bottom:18px; box-shadow:0 1px 3px rgba(0,0,0,.04); }
-  .card h2 { margin:0 0 14px; font-size:16px; color:#2d3748; border-left:4px solid var(--primary); padding-left:10px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:20px 22px; margin-bottom:18px; box-shadow:0 2px 8px rgba(31,132,101,.06); }
+  .card h2 { margin:0 0 14px; font-size:16px; color:var(--header-fg); border-left:4px solid var(--primary); padding-left:10px; }
   .grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 20px; }
-  label.field { display:flex; flex-direction:column; gap:4px; font-size:13px; color:#4a5568; }
+  label.field { display:flex; flex-direction:column; gap:4px; font-size:13px; font-weight:500; color:var(--label); }
   label.field.full { grid-column:1 / -1; }
-  input[type=text], input[type=password], input[type=number], select { padding:8px 10px; border:1px solid #cbd5e0; border-radius:6px; font-size:14px; font-family:inherit; background:#fff; width:100%; }
-  input:focus, select:focus { outline:none; border-color:var(--primary); box-shadow:0 0 0 3px rgba(43,108,176,.12); }
+  input[type=text], input[type=password], input[type=number], select { padding:8px 10px; border:1px solid var(--input-border); border-radius:6px; font-size:14px; font-family:inherit; background:#FFFFFF; color:var(--text); width:100%; font-weight:400; }
+  input:focus, select:focus { outline:none; border-color:var(--primary); box-shadow:0 0 0 3px rgba(31,132,101,.16); }
+  input[type=checkbox] { accent-color:var(--primary); }
   .row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
-  .check { display:flex; align-items:center; gap:8px; font-size:14px; cursor:pointer; }
-  .btn { border:none; border-radius:6px; padding:9px 16px; font-size:14px; cursor:pointer; background:var(--primary); color:#fff; }
-  .btn:hover { opacity:.92; }
-  .btn.secondary { background:#edf2f7; color:#2d3748; border:1px solid #cbd5e0; }
-  .btn.warn { background:#c05621; }
+  .check { display:flex; align-items:center; gap:8px; font-size:14px; cursor:pointer; color:var(--text); }
+  .btn { border:1px solid transparent; border-radius:6px; padding:9px 16px; font-size:14px; font-weight:600; cursor:pointer; background:var(--primary); color:#FFFFFF; }
+  .btn:hover { background:var(--primary-hover); }
+  .btn.secondary { background:var(--subtle-bg); color:var(--header-fg); border-color:#97CFB4; }
+  .btn.secondary:hover { background:#D4EFE2; }
+  .btn.warn { background:#B83A2B; color:#FFFFFF; }
+  .btn.warn:hover { background:#9E2E22; }
   .btn.small { padding:7px 12px; font-size:13px; white-space:nowrap; }
-  .btn:disabled { opacity:.55; cursor:wait; }
-  .hint { font-size:12px; color:var(--muted); margin-top:4px; line-height:1.6; }
+  .btn:disabled { opacity:.6; cursor:wait; }
+  .hint { font-size:12px; color:var(--muted); margin-top:4px; line-height:1.65; }
   .notice { padding:12px 14px; border-radius:8px; font-size:13px; margin-bottom:14px; }
-  .notice.info { background:#ebf8ff; border:1px solid #90cdf4; color:#2b6cb0; }
-  .notice.privacy { background:#fffaf0; border:1px solid #fbd38d; color:#9c4221; margin-top:10px; }
-  .notice.danger { background:#fff5f5; border:1px solid #feb2b2; color:#c53030; display:none; font-weight:600; margin-top:10px; }
-  .notice.ok { background:#f0fff4; border:1px solid #9ae6b4; color:#276749; }
-  #wizard { border:2px solid #4299e1; }
+  .notice.info { background:var(--subtle-bg); border:1px solid #97CFB4; color:var(--header-fg); }
+  .notice.privacy { background:#FFF8EB; border:1px solid #E9C47B; color:#7C3A0E; margin-top:10px; }
+  .notice.danger { background:#FEF2F2; border:1px solid #F5A9A9; color:#B42318; display:none; font-weight:600; margin-top:10px; }
+  #topNotice.danger { display:block; }
+  .notice.ok { background:#E3F7EC; border:1px solid #8BD4AE; color:#14532D; }
+  #wizard { border:2px solid var(--primary); }
   .hidden { display:none !important; }
   .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:12px; font-weight:600; }
-  .badge.ok { background:#c6f6d5; color:#22543d; }
-  .badge.bad { background:#fed7d7; color:#822727; }
-  .badge.muted { background:#edf2f7; color:#4a5568; }
-  .status-line { font-size:13px; margin-top:8px; word-break:break-word; }
+  .badge.ok { background:#CFF0DF; color:#124B38; }
+  .badge.bad { background:#FEE2E2; color:#991B1B; }
+  .badge.muted { background:var(--subtle-bg); color:var(--label); }
+  .status-line { font-size:13px; margin-top:8px; word-break:break-word; color:var(--text); }
   .key-wrap { display:flex; gap:6px; align-items:center; }
-  .bar { position:sticky; bottom:0; background:rgba(245,247,250,.96); backdrop-filter:blur(4px); border-top:1px solid var(--border); padding:14px 16px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .bar { position:sticky; bottom:0; background:rgba(240,249,244,.97); backdrop-filter:blur(4px); border-top:1px solid var(--border); padding:14px 16px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
   #toast { font-size:14px; font-weight:600; }
-  #healthBox { font-size:13px; color:#4a5568; background:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:10px 12px; margin-bottom:12px; white-space:pre-wrap; }
-  code { background:#edf2f7; padding:1px 5px; border-radius:4px; font-size:12px; }
-  details.adv { grid-column:1 / -1; border:1px solid #e2e8f0; border-radius:8px; background:#f8fafc; padding:10px 14px; }
-  details.adv summary { cursor:pointer; font-size:14px; font-weight:600; color:#2d3748; outline:none; }
+  #healthBox { font-size:13px; color:var(--text); background:#F3FBF7; border:1px solid var(--border); border-radius:8px; padding:10px 12px; margin-bottom:12px; white-space:pre-wrap; }
+  code { background:var(--subtle-bg); color:var(--header-fg); padding:1px 5px; border-radius:4px; font-size:12px; }
+  details.adv { grid-column:1 / -1; border:1px solid var(--border); border-radius:8px; background:#F3FBF7; padding:10px 14px; }
+  details.adv summary { cursor:pointer; font-size:14px; font-weight:600; color:var(--header-fg); outline:none; }
   details.adv .adv-body { margin-top:12px; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 20px; }
-  .preset-box { background:#f0f7ff; border:1px solid #bfdbfe; border-radius:8px; padding:12px 14px; margin-bottom:14px; }
-  .sub-title { font-size:13px; font-weight:600; color:#2d3748; margin:4px 0 0; }
-  @media (max-width:640px){ .grid, details.adv .adv-body { grid-template-columns:1fr; } }
+  .preset-box { background:#EAF7F0; border:1px solid var(--border); border-radius:8px; padding:12px 14px; margin-bottom:14px; }
+  .sub-title { font-size:13px; font-weight:600; color:var(--header-fg); margin:4px 0 0; }
+  @media (max-width:640px){ .grid, details.adv .adv-body { grid-template-columns:1fr; } header { padding:14px 16px; } }
 </style>
 </head>
 <body>
 <header>
-  <h1>文绉绉 · 设置</h1>
-  <span>本地服务 127.0.0.1 · Key 仅保存在本机 · 保存后立即生效，无需重启服务</span>
+  <img src="/logo.png" class="brand-logo" alt="文绉绉 Logo" onerror="this.style.display='none'">
+  <div>
+    <h1>文绉绉 · 设置</h1>
+    <div class="subtitle">本地服务 127.0.0.1 · 默认使用本地 Ollama（无需 API Key）· 保存后立即生效</div>
+  </div>
 </header>
 <main>
   <div id="wizard" class="card hidden">
     <h2>首次安装初始化向导</h2>
     <div class="notice info">只需三步即可开始使用：<br>
       ① 确认生成模型（默认本地 Ollama，也可选已安装的大模型或切换在线 API）；<br>
-      ② 在下方第 2 组填入 <b>SiliconFlow API Key</b>（用于成语向量检索，必填）；<br>
+      ② Embedding 默认使用本地 Ollama（无需 API Key），也可切换到 <b>SiliconFlow API Key</b>；<br>
       ③ 点击「测试连接」确认两项均通过后，点击底部「保存设置」。完成后本引导将自动收起。</div>
     <div id="wizardProgress" class="status-line">正在读取配置…</div>
   </div>
@@ -204,19 +220,30 @@ SETTINGS_HTML = r"""<!DOCTYPE html>
   <div class="card">
     <h2>2. Embedding / 检索</h2>
     <div class="grid">
-      <label class="field full">SiliconFlow API Key（必填，用于成语向量检索；留空表示保持已存 Key 不变）
+      <label class="field full">Embedding 提供方
+        <select id="embed_provider">
+          <option value="ollama">本地 Ollama（默认，无需 API Key）</option>
+          <option value="siliconflow">硅基流动 SiliconFlow（在线 API，需要 Key）</option>
+        </select>
+      </label>
+      <label class="field ollama-embed-only">本地 Embedding 模型名（Ollama）<input type="text" id="ollama_embed_model"></label>
+      <label class="field ollama-embed-only">本地 Embedding URL（可留空，自动跟随上方 Ollama Base URL）<input type="text" id="ollama_embed_url" placeholder="留空 = Ollama Base URL + /api/embed"></label>
+      <label class="field full sf-embed-only">SiliconFlow API Key（选择 SiliconFlow 时必填；留空表示保持已存 Key 不变）
         <div class="key-wrap">
           <input type="password" id="siliconflow_api_key" autocomplete="new-password" placeholder="输入 SiliconFlow API Key">
           <button type="button" class="btn small secondary" data-toggle-pw="siliconflow_api_key">显示</button>
         </div>
       </label>
-      <label class="field">Embedding URL<input type="text" id="siliconflow_embed_url"></label>
-      <label class="field">Embedding 模型名<input type="text" id="siliconflow_embed_model"></label>
+      <label class="field sf-embed-only">SiliconFlow Embedding URL<input type="text" id="siliconflow_embed_url"></label>
+      <label class="field sf-embed-only">SiliconFlow Embedding 模型名<input type="text" id="siliconflow_embed_model"></label>
       <label class="field">向量维度<input type="number" id="embed_dimension" min="64" max="8192" step="1"></label>
       <label class="field">Embedding 超时（秒）<input type="number" id="embed_timeout" min="3" max="60" step="1"></label>
+      <label class="field">单路向量召回条数（top_k，1~100）<input type="number" id="top_k" min="1" max="100" step="1"></label>
+      <label class="field">送入大模型选词候选上限（max_candidates，1~50）<input type="number" id="max_candidates" min="1" max="50" step="1"></label>
+      <div class="hint" style="grid-column:1 / -1; margin-top:-4px;">调小 <code>max_candidates</code>（如 8）可缩短提示词、加快本地小模型选词；<code>top_k</code> 是每路向量查询取回的候选数，实际送模型前还会去重与截断。修改这两项无需重建向量索引。</div>
     </div>
-    <div class="hint">默认已附带预构建成语向量索引（无需重新量化）；仅当你修改了 Embedding 模型或维度时，才需要运行 <code>scripts/build_index.py</code> 重建索引。<br>URL 安全限制：仅允许 https:// 或本机 http://localhost、http://127.0.0.1，防止明文 Key 经局域网 HTTP 外泄。</div>
-    <div id="embedWarn" class="notice danger">警告：你修改了 Embedding 模型或维度！保存后必须重新执行 <code>build_index.py</code> 建索引，否则检索结果不可用。</div>
+    <div class="hint">本地 Ollama 默认使用 <code>quentinz/bge-large-zh-v1.5</code>（请先 <code>ollama pull</code>）。本地嵌入模型与预构建索引（SiliconFlow 向量）不通用，切换提供方/模型后必须运行 <code>.venv/Scripts/python.exe scripts/build_index.py</code> 重建索引。<br>URL 安全限制：SiliconFlow 仅允许 https:// 或本机 http://localhost；本地 Ollama 地址不带 Key，允许局域网地址。</div>
+    <div id="embedWarn" class="notice danger">警告：Embedding 提供方、模型或维度有变更！保存后必须重新执行 <code>build_index.py</code> 建索引，否则检索结果不可用。</div>
   </div>
 
   <div class="card">
@@ -289,7 +316,7 @@ const PRESETS = {
 function toast(msg, ok = true) {
   const el = $("toast");
   el.textContent = msg;
-  el.style.color = ok ? "#276749" : "#c53030";
+  el.style.color = ok ? "#14532D" : "#B42318";
   setTimeout(() => { if (el.textContent === msg) el.textContent = ""; }, 8000);
 }
 
@@ -312,7 +339,7 @@ function setBadge(elId, ok, text) {
 function setModelMsg(msg, ok = true) {
   const el = $("modelListMsg");
   el.innerHTML = (ok ? '<span class="badge ok">提示</span> ' : '<span class="badge bad">注意</span> ') + esc(msg);
-  el.style.color = ok ? "#276749" : "#c53030";
+  el.style.color = ok ? "#14532D" : "#B42318";
 }
 
 function syncProviderUI() {
@@ -335,9 +362,19 @@ function applyPreset(key) {
   if (p.hint) setModelMsg(p.hint, true);
 }
 
+function syncEmbedProviderUI() {
+  const p = $("embed_provider").value;
+  document.querySelectorAll(".ollama-embed-only").forEach(el => el.classList.toggle("hidden", p !== "ollama"));
+  document.querySelectorAll(".sf-embed-only").forEach(el => el.classList.toggle("hidden", p !== "siliconflow"));
+}
+
 function checkEmbedDiff() {
   if (!initialCfg) return;
-  const changed = ($("siliconflow_embed_model").value.trim() !== initialCfg.siliconflow_embed_model) ||
+  const p = $("embed_provider").value;
+  const modelChanged = p === "ollama"
+    ? ($("ollama_embed_model").value.trim() !== initialCfg.ollama_embed_model)
+    : ($("siliconflow_embed_model").value.trim() !== initialCfg.siliconflow_embed_model);
+  const changed = (p !== initialCfg.embed_provider) || modelChanged ||
                   (Number($("embed_dimension").value) !== Number(initialCfg.embed_dimension));
   $("embedWarn").style.display = changed ? "block" : "none";
 }
@@ -390,12 +427,17 @@ function fillForm(c) {
   $("openai_api_key").value = "";
   $("openai_api_key").placeholder = c.has_openai_api_key ? ("已配置（" + c.openai_api_key_masked + "），留空不修改") : "输入 API Key";
 
+  $("embed_provider").value = c.embed_provider || "ollama";
+  $("ollama_embed_model").value = c.ollama_embed_model || "quentinz/bge-large-zh-v1.5";
+  $("ollama_embed_url").value = c.ollama_embed_url || "";
   $("siliconflow_api_key").value = "";
-  $("siliconflow_api_key").placeholder = c.has_api_key ? ("已配置（" + c.api_key_masked + "），留空不修改") : "必填：输入 SiliconFlow API Key";
+  $("siliconflow_api_key").placeholder = c.has_api_key ? ("已配置（" + c.api_key_masked + "），留空不修改") : "选择 SiliconFlow 时必填";
   $("siliconflow_embed_url").value = c.siliconflow_embed_url;
   $("siliconflow_embed_model").value = c.siliconflow_embed_model;
   $("embed_dimension").value = c.embed_dimension;
   $("embed_timeout").value = c.embed_timeout || 10;
+  $("top_k").value = c.top_k || 10;
+  $("max_candidates").value = c.max_candidates || 15;
 
   $("translate_enabled").checked = !!c.translate_enabled;
   $("allow_selected_text_replace").checked = !!c.allow_selected_text_replace;
@@ -408,6 +450,7 @@ function fillForm(c) {
 
   $("modelPreset").value = "";
   syncProviderUI();
+  syncEmbedProviderUI();
   checkEmbedDiff();
   checkHotkeys();
   updateWizard(c);
@@ -418,8 +461,10 @@ function updateWizard(c) {
   const forceWizard = params.get("wizard") === "1";
   const showWizard = !wizardDismissed && (forceWizard || !c.configured);
   $("wizard").classList.toggle("hidden", !showWizard);
-  const state = c.configured ? '<span class="badge ok">已配置 Key</span>' : '<span class="badge bad">未配置 Key</span>';
-  $("wizardProgress").innerHTML = "当前 Embedding Key 状态：" + state +
+  const state = c.configured
+    ? '<span class="badge ok">' + (c.embed_provider === "ollama" ? "本地 Ollama Embedding 就绪" : "已配置 Key") + '</span>'
+    : '<span class="badge bad">未配置 Key</span>';
+  $("wizardProgress").innerHTML = "当前 Embedding 状态：" + state +
     (c.index_rebuild_required ? ' &nbsp;<span class="badge bad">索引需重建</span>' : '');
 }
 
@@ -479,10 +524,15 @@ function collectPayload(forVerify = false) {
     openai_model: $("openai_model").value.trim(),
     openai_timeout: numField("openai_timeout"),
     openai_reasoning_effort: $("openai_reasoning_effort").value,
+    embed_provider: $("embed_provider").value,
+    ollama_embed_url: $("ollama_embed_url").value.trim(),
+    ollama_embed_model: $("ollama_embed_model").value.trim(),
     siliconflow_embed_url: $("siliconflow_embed_url").value.trim(),
     siliconflow_embed_model: $("siliconflow_embed_model").value.trim(),
     embed_dimension: numField("embed_dimension"),
     embed_timeout: numField("embed_timeout"),
+    top_k: numField("top_k"),
+    max_candidates: numField("max_candidates"),
     translate_enabled: $("translate_enabled").checked,
     allow_selected_text_replace: $("allow_selected_text_replace").checked,
     hotkey_toggle: $("hotkey_toggle").value.trim(),
@@ -579,10 +629,7 @@ async function doVerify(target) {
     const payload = collectPayload(true);
     // 测试单项时剔除另一项无关字段，避免 Embedding 空字段或 OpenAI 未填模型误伤 Ollama 测试
     if (target === "llm") {
-      delete payload.siliconflow_embed_url;
-      delete payload.siliconflow_embed_model;
-      delete payload.embed_dimension;
-      delete payload.embed_timeout;
+      ["embed_provider", "ollama_embed_model", "ollama_embed_url", "siliconflow_embed_url", "siliconflow_embed_model", "embed_dimension", "embed_timeout"].forEach(k => delete payload[k]);
       if (payload.llm_provider === "ollama") {
         delete payload.openai_base_url;
         delete payload.openai_model;
@@ -591,7 +638,7 @@ async function doVerify(target) {
         delete payload.ollama_model;
       }
     } else if (target === "embed") {
-      ["llm_provider", "ollama_base_url", "ollama_model", "openai_base_url", "openai_model"].forEach(k => delete payload[k]);
+      ["llm_provider", "ollama_model", "openai_base_url", "openai_model"].forEach(k => delete payload[k]);
     }
     payload.target = target;
     const r = await fetch("/config/verify", {
@@ -606,7 +653,7 @@ async function doVerify(target) {
     if (target !== "embed") setModelMsg(body.llm_message || "测试完成", !!body.llm_ok);
     if (target === "all" && body.llm_ok && body.embed_ok) {
       toast("两项连接测试全部通过！");
-      if ($("siliconflow_api_key").value.trim() || (initialCfg && initialCfg.has_api_key)) {
+      if ($("embed_provider").value === "ollama" || $("siliconflow_api_key").value.trim() || (initialCfg && initialCfg.has_api_key)) {
         showTop("连接测试全部通过！请点击底部「保存设置」完成初始化并启用配置。", "ok");
       }
     } else {
@@ -643,6 +690,8 @@ $("modelPreset").addEventListener("change", (e) => applyPreset(e.target.value));
 $("btnFetchOllamaModels").addEventListener("click", () => fetchModels("ollama"));
 $("btnFetchOpenaiModels").addEventListener("click", () => fetchModels("openai"));
 $("btnQuickVerifyLlm").addEventListener("click", () => doVerify("llm"));
+$("embed_provider").addEventListener("change", () => { syncEmbedProviderUI(); checkEmbedDiff(); });
+$("ollama_embed_model").addEventListener("input", checkEmbedDiff);
 $("siliconflow_embed_model").addEventListener("input", checkEmbedDiff);
 $("embed_dimension").addEventListener("input", checkEmbedDiff);
 ["hotkey_toggle","hotkey_game","hotkey_settings"].forEach(id => $(id).addEventListener("input", checkHotkeys));

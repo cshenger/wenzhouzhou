@@ -10,10 +10,11 @@
     .venv/Scripts/python.exe scripts/download_index.py --url <URL>  # 自定义镜像地址
 
 说明：
+- 压缩包由 SiliconFlow 的 BAAI/bge-large-zh-v1.5 生成，仅适用于 EMBED_PROVIDER=siliconflow；
+  默认本地 Ollama 嵌入（EMBED_PROVIDER=ollama）请运行 scripts/build_index.py 本地建索引。
 - 压缩包解压后就是 chroma_db/ 的内容（chroma.sqlite3 + 向量段目录）；
 - 脚本会校验 SHA256，下载损坏会自动报错；
-- 词表 index/word_set.json 已随仓库提交，不需要单独下载；
-- 只有想换 Embedding 模型 / 自己重新量化时，才需要运行 scripts/build_index.py。
+- 词表 index/word_set.json 已随仓库提交（切换本地嵌入后由 build_index.py 重新导出，以重建后的为准）。
 """
 from __future__ import annotations
 

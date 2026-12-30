@@ -157,3 +157,68 @@ def test_long_text_truncated_keeping_head():
 def test_missing_api_key_raises():
     with pytest.raises(EmbeddingError, match="SILICONFLOW_API_KEY"):
         EmbeddingClient(api_key="", dimension=4)
+
+
+# ------------------------- 本地 Ollama /api/embed -------------------------
+
+
+def _ollama_client(handler, **kwargs):
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    params = dict(
+        provider="ollama",
+        url="http://localhost:11434",
+        model="quentinz/bge-large-zh-v1.5",
+        dimension=4,
+        batch_size=4,
+        timeout=5.0,
+        max_retries=0,
+        keep_alive="30m",
+        client=http_client,
+    )
+    params.update(kwargs)
+    return EmbeddingClient(**params)
+
+
+def test_ollama_embed_batch_without_api_key_and_url_normalized():
+    calls: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/embed"
+        assert "authorization" not in request.headers
+        body = json.loads(request.content)
+        calls.append(body)
+        assert body["model"] == "quentinz/bge-large-zh-v1.5"
+        assert body["keep_alive"] == "30m"
+        return httpx.Response(
+            200,
+            json={"embeddings": [[float(len(t)), 0.2, 0.3, 0.4] for t in body["input"]]},
+        )
+
+    client = _ollama_client(handler)
+    assert client.url == "http://localhost:11434/api/embed"
+    vecs = client.embed_batch(["一", "二二", "三三三"])
+    assert [v[0] for v in vecs] == [1.0, 2.0, 3.0]
+    assert len(calls) == 1
+
+
+def test_ollama_url_already_has_embed_suffix():
+    client = _ollama_client(lambda req: httpx.Response(200, json={"embeddings": [[0.1] * 4]}), url="http://127.0.0.1:11434/api/embed/")
+    assert client.url == "http://127.0.0.1:11434/api/embed"
+
+
+def test_ollama_dimension_and_count_mismatch_raise():
+    client = _ollama_client(lambda req: httpx.Response(200, json={"embeddings": [[0.1, 0.2]]}))
+    with pytest.raises(EmbeddingError, match="维度"):
+        client.embed_one("测试")
+
+    client2 = _ollama_client(lambda req: httpx.Response(200, json={"embeddings": [[0.1] * 4]}))
+    with pytest.raises(EmbeddingError, match="条数"):
+        client2.embed_batch(["a", "b"])
+
+
+def test_ollama_404_error_mentions_ollama_not_key():
+    client = _ollama_client(lambda req: httpx.Response(404, text='{"error":"model not found"}'))
+    with pytest.raises(EmbeddingError) as exc_info:
+        client.embed_one("测试")
+    assert "Ollama Embedding" in str(exc_info.value)
+    assert "404" in str(exc_info.value)
