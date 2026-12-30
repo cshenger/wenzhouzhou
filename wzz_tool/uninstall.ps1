@@ -22,6 +22,12 @@ foreach ($name in @("WzzTool.lnk", "WzzTool.vbs")) {
     }
 }
 
+$toastLnk = Join-Path ([Environment]::GetFolderPath("Programs")) "文绉绉.lnk"
+if (Test-Path $toastLnk) {
+    Remove-Item -Path $toastLnk -Force -ErrorAction SilentlyContinue
+    Write-Host "已移除通知快捷方式 $toastLnk"
+}
+
 if (Test-Path $dst) {
     Remove-Item -Path $dst -Recurse -Force -ErrorAction SilentlyContinue
     Write-Host "已删除目录 $dst"

@@ -606,6 +606,291 @@ def _find_icon_file() -> str:
     return ""
 
 
+# WinRT Toast 通知：左上角显示自定义应用名（由带 AppUserModelID 的开始菜单快捷方式决定），
+# 避免 Shell_NotifyIconW 气泡显示宿主可执行文件名 "Python" 且拉伸 32x32 小图标模糊。
+# 纯 ctypes 在当前进程内直接调用 WinRT COM，不启动 PowerShell 等子进程（避免火绒拦截“隐藏执行 PowerShell”）。
+TOAST_AUMID = "WenZhouZhou.RewriteTool"
+TOAST_SHORTCUT_NAME = "文绉绉.lnk"
+
+
+class _WinRtCom:
+    """WinRT Toast 发送器：所有 COM 调用都在同一个专用守护线程内执行，不阻塞消息循环。"""
+
+    def __init__(self) -> None:
+        self._queue = None
+        self._thread = None
+        self._lock = threading.Lock()
+        self._failed = False
+
+    def submit(self, title: str, msg: str, icon: str, fallback) -> bool:
+        if self._failed:
+            return False
+        import queue
+        with self._lock:
+            if self._thread is None or not self._thread.is_alive():
+                self._queue = queue.Queue()
+                self._thread = threading.Thread(
+                    target=self._run, args=(self._queue,), daemon=True, name="wzz-winrt-toast"
+                )
+                self._thread.start()
+        self._queue.put((str(title)[:60], str(msg)[:250], icon, fallback))
+        return True
+
+    def _run(self, q) -> None:
+        import queue as _queue_mod
+        import xml.sax.saxutils as _sx
+        ole32 = ctypes.windll.ole32
+        combase = ctypes.cdll.LoadLibrary("combase")
+        # STA 套间初始化本专用线程，之后所有接口指针均只在本线程内调用
+        ole32.CoInitializeEx(None, 0)
+
+        combase.RoGetActivationFactory.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+        combase.RoGetActivationFactory.restype = ctypes.c_long
+        combase.WindowsCreateString.argtypes = [wintypes.LPCWSTR, wintypes.UINT, ctypes.POINTER(ctypes.c_void_p)]
+        combase.WindowsCreateString.restype = ctypes.c_long
+        combase.WindowsDeleteString.argtypes = [ctypes.c_void_p]
+        combase.WindowsDeleteString.restype = ctypes.c_long
+
+        class _G(ctypes.Structure):
+            _fields_ = [("Data1", ctypes.c_ulong), ("Data2", ctypes.c_ushort),
+                        ("Data3", ctypes.c_ushort), ("Data4", ctypes.c_ubyte * 8)]
+
+        def _guid(s):
+            import uuid
+            b = uuid.UUID(s).bytes_le
+            g = _G()
+            g.Data1 = int.from_bytes(b[0:4], "little")
+            g.Data2 = int.from_bytes(b[4:6], "little")
+            g.Data3 = int.from_bytes(b[6:8], "little")
+            g.Data4 = (ctypes.c_ubyte * 8).from_buffer_copy(b[8:16])
+            return g
+
+        def _hstr(s):
+            h = ctypes.c_void_p()
+            if combase.WindowsCreateString(s, len(s), ctypes.byref(h)) != 0:
+                raise RuntimeError("WindowsCreateString failed")
+            return h
+
+        def _call(obj, idx, restype, *argtypes):
+            vt = ctypes.cast(obj, ctypes.POINTER(ctypes.c_void_p)).contents.value
+            fp = ctypes.cast(vt + idx * ctypes.sizeof(ctypes.c_void_p),
+                             ctypes.POINTER(ctypes.c_void_p)).contents.value
+            fn = ctypes.WINFUNCTYPE(restype, ctypes.c_void_p, *argtypes)(fp)
+            return lambda *args: fn(obj, *args)
+
+        def _release(obj):
+            try:
+                if obj and obj.value:
+                    _call(obj, 2, ctypes.c_ulong)()
+            except Exception:
+                pass
+
+        def _factory(cls_name, iid_str):
+            ch = _hstr(cls_name)
+            fac = ctypes.c_void_p()
+            try:
+                hr = combase.RoGetActivationFactory(ch, ctypes.byref(_guid(iid_str)), ctypes.byref(fac))
+            finally:
+                combase.WindowsDeleteString(ch)
+            if hr != 0:
+                raise RuntimeError("RoGetActivationFactory %s hr=%s" % (cls_name, hex(hr & 0xFFFFFFFF)))
+            return fac
+
+        xml_factory = toast_factory = mgr = notifier = None
+        try:
+            iid_iaf = "00000035-0000-0000-C000-000000000046"
+            iid_doc = _guid("f7f3a506-1e87-42d6-bcfb-b8c809fa5494")
+            iid_doc_io = _guid("6cd0e74e-ee65-4489-9ebf-ca43e87ba637")
+            xml_factory = _factory("Windows.Data.Xml.Dom.XmlDocument", iid_iaf)
+            toast_factory = _factory("Windows.UI.Notifications.ToastNotification",
+                                     "04124b20-82c6-4229-b109-fd9ed4662b53")
+            mgr = _factory("Windows.UI.Notifications.ToastNotificationManager",
+                           "50ac103f-d235-4598-bbef-98fe4d1a3ad4")
+            notifier = ctypes.c_void_p()
+            ah = _hstr(TOAST_AUMID)
+            try:
+                hr = _call(mgr, 7, ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))(ah, ctypes.byref(notifier))
+            finally:
+                combase.WindowsDeleteString(ah)
+            if hr != 0:
+                raise RuntimeError("CreateToastNotifierWithId hr=%s" % hex(hr & 0xFFFFFFFF))
+        except Exception as exc:
+            LOG.warning("WinRT Toast 初始化失败，将回退托盘气泡：%s", exc)
+            self._failed = True
+            for obj in (notifier, mgr, toast_factory, xml_factory):
+                _release(obj)
+            # 把初始化前已排队的请求全部回退，后续 submit 返回 False 由调用方直接回退
+            while True:
+                try:
+                    t, m, _, fb = q.get_nowait()
+                    fb(t, m)
+                except _queue_mod.Empty:
+                    break
+            return
+
+        while True:
+            try:
+                item = q.get(timeout=1.0)
+            except _queue_mod.Empty:
+                continue
+            t, m, icon, fb = item
+            doc_insp = doc_io = doc_xml = toast_obj = None
+            try:
+                doc_insp = ctypes.c_void_p()
+                _check = _call(xml_factory, 6, ctypes.c_long, ctypes.POINTER(ctypes.c_void_p))
+                hr = _check(ctypes.byref(doc_insp))
+                if hr != 0:
+                    raise RuntimeError("XmlDocument ActivateInstance hr=%s" % hex(hr & 0xFFFFFFFF))
+
+                def _qi(iid):
+                    out = ctypes.c_void_p()
+                    hr_q = _call(doc_insp, 0, ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))(
+                        ctypes.byref(iid), ctypes.byref(out))
+                    if hr_q != 0:
+                        raise RuntimeError("QI hr=%s" % hex(hr_q & 0xFFFFFFFF))
+                    return out
+
+                doc_io = _qi(iid_doc_io)
+                doc_xml = _qi(iid_doc)
+
+                img_xml = ""
+                if icon and os.path.isfile(icon):
+                    uri = "file:///" + icon.replace("\\", "/")
+                    img_xml = '<image placement="appLogoOverride" src="%s"/>' % _sx.escape(uri)
+                xml_str = (
+                    '<toast tag="wzz_rewrite" group="wzz_tool"><visual><binding template="ToastGeneric">'
+                    + img_xml
+                    + "<text>%s</text><text>%s</text></binding></visual>"
+                    '<audio src="ms-winsoundevent:Notification.Default"/></toast>'
+                ) % (_sx.escape(t), _sx.escape(m))
+                xh = _hstr(xml_str)
+                try:
+                    hr = _call(doc_io, 6, ctypes.c_long, ctypes.c_void_p)(xh)
+                finally:
+                    combase.WindowsDeleteString(xh)
+                if hr != 0:
+                    raise RuntimeError("LoadXml hr=%s" % hex(hr & 0xFFFFFFFF))
+
+                toast_obj = ctypes.c_void_p()
+                hr = _call(toast_factory, 6, ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))(
+                    doc_xml, ctypes.byref(toast_obj))
+                if hr != 0:
+                    raise RuntimeError("CreateToastNotification hr=%s" % hex(hr & 0xFFFFFFFF))
+
+                hr = _call(notifier, 6, ctypes.c_long, ctypes.c_void_p)(toast_obj)
+                if hr != 0:
+                    raise RuntimeError("ToastNotifier.Show hr=%s" % hex(hr & 0xFFFFFFFF))
+            except Exception as exc:
+                LOG.warning("WinRT Toast 发送失败，回退托盘气泡：%s", exc)
+                try:
+                    fb(t, m)
+                except Exception:
+                    pass
+            finally:
+                for obj in (toast_obj, doc_xml, doc_io, doc_insp):
+                    _release(obj)
+
+
+_WINRT_TOAST = _WinRtCom()
+
+
+def _find_toast_logo() -> str:
+    here = os.path.dirname(os.path.abspath(__file__))
+    for p in (
+        os.path.join(user_dir(), "logo.png"),
+        os.path.join(here, "logo.png"),
+        os.path.join(here, "..", "images", "logo.png"),
+    ):
+        if os.path.isfile(p):
+            return os.path.abspath(p)
+    return ""
+
+
+def _ensure_toast_shortcut() -> bool:
+    """确保开始菜单存在带 AppUserModelID 的「文绉绉」快捷方式（WinRT Toast 应用名来源）。"""
+    start_menu = os.path.join(os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs")
+    lnk_path = os.path.join(start_menu, TOAST_SHORTCUT_NAME)
+    if os.path.isfile(lnk_path):
+        return True
+    try:
+        ole32 = ctypes.windll.ole32
+        oleaut32 = ctypes.windll.oleaut32
+        ole32.CoInitialize(None)
+
+        class _GUID(ctypes.Structure):
+            _fields_ = [("Data1", ctypes.c_ulong), ("Data2", ctypes.c_ushort), ("Data3", ctypes.c_ushort),
+                        ("Data4", ctypes.c_ubyte * 8)]
+
+        def _guid(s):
+            import uuid
+            b = uuid.UUID(s).bytes_le
+            g = _GUID()
+            g.Data1 = int.from_bytes(b[0:4], "little")
+            g.Data2 = int.from_bytes(b[4:6], "little")
+            g.Data3 = int.from_bytes(b[6:8], "little")
+            g.Data4 = (ctypes.c_ubyte * 8).from_buffer_copy(b[8:16])
+            return g
+
+        class _PROPKEY(ctypes.Structure):
+            _fields_ = [("fmtid", _GUID), ("pid", wintypes.DWORD)]
+
+        class _PROPVARIANT(ctypes.Structure):
+            _fields_ = [("vt", wintypes.USHORT), ("w1", wintypes.USHORT), ("w2", wintypes.USHORT),
+                        ("w3", wintypes.USHORT), ("p", ctypes.c_void_p), ("p2", ctypes.c_ulonglong)]
+
+        clsid_sl = _guid("00021401-0000-0000-C000-000000000046")
+        iid_slw = _guid("000214F9-0000-0000-C000-000000000046")
+        iid_ps = _guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")
+        iid_pf = _guid("0000010B-0000-0000-C000-000000000046")
+        pkey_aumid = _PROPKEY(_guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), 5)
+
+        psl = ctypes.c_void_p()
+        hr = ole32.CoCreateInstance(ctypes.byref(clsid_sl), None, 1, ctypes.byref(iid_slw), ctypes.byref(psl))
+        if hr != 0 or not psl:
+            return False
+        sl_vt = ctypes.cast(psl, ctypes.POINTER(ctypes.c_void_p)).contents.value
+
+        def _call(base_vt, idx, restype, *argtypes):
+            addr = ctypes.cast(base_vt + idx * ctypes.sizeof(ctypes.c_void_p),
+                               ctypes.POINTER(ctypes.c_void_p)).contents.value
+            return ctypes.WINFUNCTYPE(restype, ctypes.c_void_p, *argtypes)(addr)
+
+        py_exe = sys.executable
+        script = os.path.abspath(__file__)
+        _call(sl_vt, 20, ctypes.c_long, wintypes.LPCWSTR)(psl, py_exe)  # SetPath
+        _call(sl_vt, 11, ctypes.c_long, wintypes.LPCWSTR)(psl, '"%s"' % script)  # SetArguments
+        _call(sl_vt, 9, ctypes.c_long, wintypes.LPCWSTR)(psl, os.path.dirname(script))  # SetWorkingDirectory
+        icon_ico = _find_icon_file()
+        if icon_ico:
+            _call(sl_vt, 17, ctypes.c_long, wintypes.LPCWSTR, ctypes.c_int)(psl, icon_ico, 0)
+        _call(sl_vt, 7, ctypes.c_long, wintypes.LPCWSTR)(psl, APP_TITLE)  # SetDescription
+
+        qi = _call(sl_vt, 0, ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(_GUID), ctypes.POINTER(ctypes.c_void_p))
+        pps = ctypes.c_void_p()
+        if qi(psl, ctypes.byref(iid_ps), ctypes.byref(pps)) != 0 or not pps:
+            return False
+        ps_vt = ctypes.cast(pps, ctypes.POINTER(ctypes.c_void_p)).contents.value
+        s = oleaut32.SysAllocString(TOAST_AUMID)
+        pv = _PROPVARIANT(vt=31, p=s)  # VT_LPWSTR
+        hr = _call(ps_vt, 6, ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(_PROPKEY), ctypes.POINTER(_PROPVARIANT))(
+            pps, ctypes.byref(pkey_aumid), ctypes.byref(pv))
+        if hr == 0:
+            _call(ps_vt, 7, ctypes.c_long)(pps)  # Commit
+        ppf = ctypes.c_void_p()
+        if qi(psl, ctypes.byref(iid_pf), ctypes.byref(ppf)) != 0 or not ppf:
+            return False
+        pf_vt = ctypes.cast(ppf, ctypes.POINTER(ctypes.c_void_p)).contents.value
+        hr = _call(pf_vt, 6, ctypes.c_long, ctypes.c_void_p, wintypes.LPCWSTR, wintypes.BOOL)(ppf, lnk_path, True)
+        if hr == 0:
+            LOG.info("已创建 Toast 应用快捷方式：%s", lnk_path)
+            return True
+        LOG.warning("创建 Toast 快捷方式保存失败 hr=%s", hex(hr & 0xFFFFFFFF))
+        return False
+    except Exception:
+        LOG.warning("创建 Toast 快捷方式异常", exc_info=True)
+        return False
+
+
 def _spawn_rag_process(port: int):
     """后台拉起 wzz_rag 的 uvicorn 进程，返回 Popen；失败返回 None。
 
@@ -761,6 +1046,22 @@ class ToolApp:
     def _show_balloon_now(self, title: str, msg: str) -> None:
         if not self.hwnd or not self.cfg.get("notify", True):
             return
+        if self._show_winrt_toast(title, msg):
+            return
+        self._show_balloon_fallback(title, msg)
+
+    def _show_winrt_toast(self, title: str, msg: str) -> bool:
+        """用进程内 WinRT Toast 发送通知（应用名「文绉绉」+ 高清 logo），失败返回 False 回退气泡。"""
+        try:
+            if not _ensure_toast_shortcut():
+                return False
+            return _WINRT_TOAST.submit(title, msg, _find_toast_logo(), self._show_balloon_fallback)
+        except Exception:
+            LOG.warning("WinRT Toast 发起异常，回退托盘气泡", exc_info=True)
+            return False
+
+    def _show_balloon_fallback(self, title: str, msg: str) -> None:
+        """托盘气泡回退（结构体字段顺序须与 Windows SDK NOTIFYICONDATAW 一致）。"""
         try:
             nid = NOTIFYICONDATAW()
             nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
