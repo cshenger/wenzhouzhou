@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# 敏感配置：真实 API Key 只放在本地 .env，禁止提交
+.env
+.env.*
+!.env.example
+
+# 运行时产物
+chroma_db/
+index/chroma/
+reports/
+*.log

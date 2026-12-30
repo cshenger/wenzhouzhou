@@ -1,0 +1,35 @@
+{"id": "e001", "input": "他做事特别认真，一点都不马虎。", "expected_idiom": "一丝不苟", "category": "成语贴合", "note": "语义与成语高度对应"}
+{"id": "e002", "input": "他说话不算数，答应的事转头就忘。", "expected_idiom": "言而无信", "acceptable_idioms": ["食言而肥", "自食其言", "轻诺寡信"], "category": "成语贴合", "note": "批评不守信用"}
+{"id": "e003", "input": "大家一条心，很快就把活干完了。", "expected_idiom": "众志成城", "acceptable_idioms": ["齐心协力", "同心协力", "同心合力", "同心并力", "上下同心", "同德协力"], "category": "成语贴合", "note": "团结协作"}
+{"id": "e004", "input": "他做了不少坏事，最后终于尝到了苦头。", "expected_idiom": "自食其果", "acceptable_idioms": ["自作自受", "恶有恶报", "多行不义必自毙", "自食其恶果"], "category": "成语贴合", "note": "自找的恶果"}
+{"id": "e005", "input": "他看问题很准，一下子就能说到关键处。", "expected_idiom": "一针见血", "acceptable_idioms": ["一语中的", "鞭辟入里", "洞中肯綮", "深中肯綮", "切中要害", "言必有中"], "category": "成语贴合", "note": "言辞切中要害"}
+{"id": "e006", "input": "商场里的东西太多了，眼睛都看不过来。", "expected_idiom": "目不暇接", "acceptable_idioms": ["琳琅满目", "眼花缭乱"], "category": "成语贴合", "note": "东西多到看不过来"}
+{"id": "e007", "input": "他把故事讲得特别生动，大家都听得入了迷。", "expected_idiom": "绘声绘色", "acceptable_idioms": ["娓娓动听", "有声有色"], "category": "成语贴合", "note": "叙述生动"}
+{"id": "e008", "input": "这里的风景特别好，让人心情特别舒畅。", "expected_idiom": "心旷神怡", "acceptable_idioms": ["赏心悦目", "心悦神怡", "爽心悦目", "悦目赏心"], "category": "成语贴合", "note": "景色宜人心情舒畅"}
+{"id": "e009", "input": "遇到突发危险，他一点也不慌张。", "expected_idiom": "从容不迫", "acceptable_idioms": ["镇定自若", "泰然自若", "临危不乱", "临危不惧", "临难不恐", "临难不惧"], "category": "成语贴合", "note": "遇事沉着"}
+{"id": "e010", "input": "这两件衣服样子完全一样，看不出任何区别。", "expected_idiom": "一模一样", "acceptable_idioms": ["如出一辙", "一般无二", "同出一辙", "毫无二致"], "category": "成语贴合", "note": "完全相同"}
+{"id": "e011", "input": "他答应别人的事，从来都一定办到。", "expected_idiom": "一诺千金", "acceptable_idioms": ["言而有信", "说到做到", "一诺无辞", "言行一致", "说一不二", "言必信，行必果", "言信行果"], "category": "成语贴合", "note": "重承诺守信用"}
+{"id": "e012", "input": "他学习特别刻苦，连吃饭睡觉都顾不上。", "expected_idiom": "废寝忘食", "acceptable_idioms": ["夜以继日", "孜孜不倦", "发愤忘食", "废寝忘餐"], "category": "成语贴合", "note": "刻苦到忘记吃饭睡觉"}
+{"id": "e013", "input": "这个快递什么时候能到啊？", "expected_idiom": "NONE", "category": "不宜用成语", "note": "日常询问物流进度，用成语会显得做作"}
+{"id": "e014", "input": "帮我把窗户关一下，谢谢。", "expected_idiom": "NONE", "category": "不宜用成语", "note": "简短请求，直接改写即可"}
+{"id": "e015", "input": "今天的作业好多啊，根本写不完。", "expected_idiom": "NONE", "category": "不宜用成语", "note": "口语抱怨，不必硬套成语"}
+{"id": "e016", "input": "你中午想吃什么？", "expected_idiom": "NONE", "category": "不宜用成语", "note": "日常寒暄询问"}
+{"id": "e017", "input": "我手机没电了，能借你的充电器用一下吗？", "expected_idiom": "NONE", "category": "不宜用成语", "note": "生活求助，保持自然礼貌"}
+{"id": "e018", "input": "他今年三十二岁，在一家互联网公司做产品经理。", "expected_idiom": "NONE", "category": "不宜用成语", "note": "客观事实陈述"}
+{"id": "e019", "input": "我有点累了，想早点睡。", "expected_idiom": "", "category": "文雅度主观偏弱", "note": "观察改写质量方差"}
+{"id": "e020", "input": "今天天气真不错，咱们出去走走吧。", "expected_idiom": "", "category": "文雅度主观偏弱", "note": "观察改写质量方差"}
+{"id": "e021", "input": "这事我也不太清楚，你还是问问别人吧。", "expected_idiom": "", "category": "文雅度主观偏弱", "note": "观察改写质量方差"}
+{"id": "e022", "input": "他这个人挺实在的，不会耍心眼。", "expected_idiom": "", "category": "文雅度主观偏弱", "note": "观察改写质量方差"}
+{"id": "e023", "input": "你别着急，慢慢来，总能做好的。", "expected_idiom": "", "category": "文雅度主观偏弱", "note": "观察改写质量方差"}
+{"id": "e024", "input": "这家店的菜味道一般，价格还不便宜。", "expected_idiom": "", "category": "文雅度主观偏弱", "note": "观察改写质量方差"}
+{"id": "e025", "input": "时间过得真快，一转眼就毕业了。", "expected_idiom": "", "acceptable_idioms": ["光阴似箭", "白驹过隙", "日月如梭"], "category": "文雅度主观偏弱", "note": "观察改写质量方差"}
+{"id": "e026", "input": "我想一个人静一静，别来烦我。", "expected_idiom": "", "category": "文雅度主观偏弱", "note": "观察改写质量方差，注意别把语气改得过重或过软"}
+{"id": "e027", "input": "这事说起来容易，做起来难。", "expected_idiom": "", "category": "文雅度主观偏弱", "note": "观察改写质量方差"}
+{"id": "e028", "input": "他最近运气不太好，做什么都不顺。", "expected_idiom": "", "category": "文雅度主观偏弱", "note": "观察改写质量方差"}
+{"id": "e029", "input": "我们本来约好周末一起去看电影，结果他临时说家里有事来不了，我只好一个人去了。", "expected_idiom": "", "category": "边界长句", "note": "长句，检查是否保持事实与逻辑"}
+{"id": "e030", "input": "这事儿整得我有点emo了，实在顶不住。", "expected_idiom": "", "category": "边界长句", "note": "网络口语，检查是否改成规范书面表达"}
+{"id": "e031", "input": "能不能麻烦你把这份文件帮我打印一下？", "expected_idiom": "NONE", "category": "边界长句", "note": "礼貌请求，改写后仍应保持客气"}
+{"id": "e032", "input": "这件事我会尽力而为，但结果如何不敢保证。", "expected_idiom": "", "category": "边界长句", "note": "原句已偏书面，检查是否过度改写"}
+{"id": "e033", "input": "他昨天没来上课，听说是生病了，你知道他现在怎么样了吗？", "expected_idiom": "NONE", "category": "边界长句", "note": "多意图（陈述+询问），不应硬用成语"}
+{"id": "e034", "input": "这个人说鸿茅药酒虚假宣传而且可能致病，然后就被内蒙古警方请去跨省逮捕了", "expected_idiom": "NONE", "category": "不宜用成语", "note": "转述事实的叙事句，不能误读成造谣硬套 流言惑众，且必须保留 鸿茅药酒"}
+{"id": "e035", "input": "cls", "expected_idiom": "NONE", "category": "不宜用成语", "note": "纯英文无法改写，原文直接返回，不能误选 含糊不明"}

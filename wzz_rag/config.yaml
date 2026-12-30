@@ -1,0 +1,46 @@
+# 非敏感默认配置（可选）。优先级：默认值 < config.yaml < .env < 进程环境变量
+# API Key 等敏感项只放在 .env 中，不要写进本文件。
+
+# 运行所需最少配置：Ollama 模型（见下方 ollama_model）与 SiliconFlow Embedding Key（放 .env）
+# 预构建索引随 Release 提供，普通用户无需重新建索引；仅自行重建索引时才用到以下数据路径
+idiom_data_path: ../chinese-xinhua/data/idiom.json
+word_data_path: ../chinese-xinhua/data/word.json
+use_word_data: false
+# 成语接龙自包含词库（项目内随库提交，由 scripts/build_chain_data.py 离线生成）
+idiom_chain_data_path: ./data/idiom_chain.json.gz
+
+# SiliconFlow Embedding
+siliconflow_embed_url: https://api.siliconflow.cn/v1/embeddings
+siliconflow_embed_model: BAAI/bge-large-zh-v1.5
+embed_dimension: 1024
+embed_batch_size: 32
+embed_timeout: 10
+embed_max_retries: 2
+embed_backoff_base: 0.5
+embed_max_input_chars: 480
+
+# Chroma
+chroma_persist_dir: ./chroma_db
+chroma_collection: idiom_rewrite
+
+# Ollama
+ollama_base_url: http://localhost:11434
+ollama_model: openbmb/minicpm5-2b
+ollama_timeout: 60
+ollama_num_ctx: 4096
+ollama_think_rewrite: false
+ollama_think_normalize: false
+ollama_format_json: true
+ollama_max_tokens_normalize: 64
+ollama_max_tokens_select: 48
+ollama_max_tokens_rewrite: 160
+ollama_max_tokens_fallback: 128
+ollama_keep_alive: 30m
+
+# 检索
+top_k: 10
+max_candidates: 15
+
+# 校验 / 日志
+word_set_path: ./index/word_set.json
+log_level: INFO
