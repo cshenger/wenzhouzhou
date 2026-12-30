@@ -127,10 +127,10 @@ class NOTIFYICONDATAW(ctypes.Structure):
         ("uCallbackMessage", wintypes.UINT),
         ("hIcon", wintypes.HICON),
         ("szTip", wintypes.WCHAR * 128),
+        ("uTimeoutOrVersion", wintypes.UINT),
         ("dwState", wintypes.DWORD),
         ("dwStateMask", wintypes.DWORD),
         ("szInfo", wintypes.WCHAR * 256),
-        ("uTimeoutOrVersion", wintypes.UINT),
         ("szInfoTitle", wintypes.WCHAR * 64),
         ("dwInfoFlags", wintypes.DWORD),
         ("guidItem", GUID),
@@ -198,6 +198,8 @@ user32.CreateWindowExW.argtypes = [
     wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID,
 ]
 user32.RegisterClassW.argtypes = [ctypes.POINTER(WNDCLASSW)]
+user32.RegisterWindowMessageW.argtypes = [wintypes.LPCWSTR]
+user32.RegisterWindowMessageW.restype = wintypes.UINT
 user32.LoadIconW.restype = wintypes.HICON
 user32.LoadIconW.argtypes = [wintypes.HINSTANCE, ctypes.c_void_p]
 user32.LoadImageW.restype = wintypes.HANDLE
@@ -1092,6 +1094,22 @@ class ToolApp:
         elif cmd == ID_MENU_EXIT:
             user32.PostMessageW(self.hwnd, WM_CLOSE, 0, 0)
 
+    def _add_tray_icon(self) -> bool:
+        nid = NOTIFYICONDATAW()
+        nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
+        nid.hWnd = self.hwnd
+        nid.uID = 1
+        nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP
+        nid.uCallbackMessage = WM_TRAYICON
+        nid.hIcon = self.hicon
+        nid.szTip = "文绉绉润色：选中文字按 %s" % self.cfg.get("hotkey_rewrite", "Alt+Shift+Z")
+        self._nid = nid
+        if not shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid)):
+            if not shell32.Shell_NotifyIconW(NIM_MODIFY, ctypes.byref(nid)):
+                LOG.error("Shell_NotifyIconW 添加托盘图标失败")
+                return False
+        return True
+
     # -------------------- 消息循环 --------------------
     def run(self) -> None:
         # 单实例保护
@@ -1101,9 +1119,14 @@ class ToolApp:
             return
 
         hinst = kernel32.GetModuleHandleW(None)
+        taskbar_created_msg = user32.RegisterWindowMessageW("TaskbarCreated")
         WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_long, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
 
         def _wnd_proc(hwnd, message, wparam, lparam):
+            if taskbar_created_msg and message == taskbar_created_msg:
+                # explorer.exe 重启后原托盘图标会被清空，收到广播时重新添加
+                self._add_tray_icon()
+                return 0
             if message == WM_TRAYICON:
                 if lparam == WM_RBUTTONUP:
                     self.show_context_menu()
@@ -1156,17 +1179,7 @@ class ToolApp:
         if not self.hicon:
             self.hicon = user32.LoadIconW(None, ctypes.c_void_p(32512))
 
-        nid = NOTIFYICONDATAW()
-        nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
-        nid.hWnd = self.hwnd
-        nid.uID = 1
-        nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP
-        nid.uCallbackMessage = WM_TRAYICON
-        nid.hIcon = self.hicon
-        nid.szTip = "文绉绉润色：选中文字按 %s" % self.cfg.get("hotkey_rewrite", "Alt+Shift+Z")
-        if not shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid)):
-            LOG.error("Shell_NotifyIconW 添加托盘图标失败")
-        self._nid = nid
+        self._add_tray_icon()
 
         self.register_hotkeys()
         LOG.info(
@@ -1190,7 +1203,7 @@ class ToolApp:
         try:
             user32.UnregisterHotKey(self.hwnd, HOTKEY_ID_REWRITE)
             user32.UnregisterHotKey(self.hwnd, HOTKEY_ID_CLIPBOARD)
-            shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(nid))
+            shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(self._nid))
         except Exception:
             pass
         self.stop_event.set()

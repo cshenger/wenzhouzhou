@@ -195,7 +195,7 @@ OLLAMA_MODEL=openbmb/minicpm5-2b
 | `/health` 显示 `degraded`，提示未找到模型 | 执行 `ollama pull <你的模型>`，或在设置页把模型名改成 `ollama list` 里已有的模型 |
 | 想换更好的模型 | 在设置页修改 Ollama 模型名（或 `.env` 的 `OLLAMA_MODEL`），先 `ollama pull`；模型越强越慢，2B 约 2~6 秒 |
 | 热键没反应 / 与别的软件冲突 | 改 `%LOCALAPPDATA%\wzz_tool\settings.json` 里的热键并右键托盘「重新加载配置 / 热键」；冲突信息见 `tool_status.json` |
-| 托盘图标找不到 | Win11 在任务栏右下角「^」里，可拖出来固定 |
+| 托盘图标找不到 | Win11 默认可能收在任务栏右下角「^」里，可拖出来固定；若重启资源管理器后图标丢失，托盘会自动重新注册，重跑 `start.bat` 也会主动通知托盘补回图标 |
 | 润色时切换了窗口，结果没替换 | 设计如此：为避免乱打字，只把结果放剪贴板并提示，粘贴即可 |
 | 安装依赖失败 | 确认 Python 版本 3.10~3.12；可手动执行 `wzz_rag\.venv\Scripts\python.exe -m pip install -r wzz_rag\requirements.txt` |
 | 本地建索引中途中断 / 太慢 | 已入库批次自动落盘，运行 `.venv\Scripts\python.exe scripts\build_index.py --resume` 断点续做；SiliconFlow 预构建索引下载慢仅限 `EMBED_PROVIDER=siliconflow` 时使用 `download_index.py --url <镜像地址>` |
