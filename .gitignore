@@ -28,6 +28,9 @@ reports/
 _debug_*
 _launch_breakaway.py
 
+# LOGO 设计稿源文件（仓库只保留压缩后的 images/logo.png）
+images/*LOGO设计*.png
+
 # 早期内部资料 / 第三方数据 / 旧版 PIME 方案（不随开源仓库发布）
 .workbuddy-ai/
 chinese-xinhua/
