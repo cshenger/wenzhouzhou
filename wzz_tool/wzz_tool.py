@@ -12,8 +12,9 @@
 - 成语接龙：托盘菜单打开独立小窗口（tkinter，独立子进程 `--game`），调用本地 /game 接口对局；
 - 全局热键注册（冲突时写入 tool_status.json 并气泡提示）；
 - RAG 服务保活：启动后检查一次，之后默认每 30 分钟检查 http://127.0.0.1:<port>/health，
-  未启动时用 wzz_rag/.venv 后台拉起 uvicorn（隐藏窗口）；
-- 按热键时若 RAG 服务未启动，只气泡提示用户手动启动（托盘菜单或根目录 start.bat），不阻塞等待；
+  未启动时用 wzz_rag/.venv 后台拉起 uvicorn（隐藏窗口），等待 /health 就绪并后台预热本地模型；
+- 工具启动 / 重启、RAG 启动 / 重启成功时通知用户；首次润色超时自动延长重试，避免把冷加载误判为断联；
+- 按热键时若 RAG 服务确实未启动，只气泡提示用户手动启动（托盘菜单或根目录 start.bat），不阻塞等待；
 - 日志不记录完整输入文本，只记录长度、耗时与结果状态。
 """
 from __future__ import annotations
@@ -106,6 +107,10 @@ DEFAULT_SETTINGS = {
     "restore_clipboard": True,
     "notify": True,
 }
+
+RAG_READY_WAIT_SEC = 90.0      # 拉起 RAG 后等待 /health 就绪的最长时间
+RAG_WARMUP_TIMEOUT_SEC = 90.0  # 首次预热（冷加载本地 Ollama 模型）的超时
+COLD_RETRY_TIMEOUT_SEC = 45.0  # 首次 /rewrite 超时后的延长重试超时
 
 # ---------------------------------------------------------------------- Win32 绑定
 
@@ -965,6 +970,8 @@ class ToolApp:
         self.conflicts = []
         self.stop_event = threading.Event()
         self.last_launch_ts = 0.0
+        self._rag_ready = None  # None=未知, True=健康, False=未就绪
+        self._rag_ready_lock = threading.Lock()
         self._busy_lock = threading.Lock()
         self._busy = False
         self._notify_lock = threading.Lock()
@@ -977,12 +984,15 @@ class ToolApp:
         return _find_icon_file()
 
     # -------------------- RAG 服务保活 --------------------
-    def rag_healthy(self) -> bool:
+    def rag_health(self):
         try:
             h = http_get_json("http://127.0.0.1:%d/health" % self.port, timeout=2.0)
-            return isinstance(h, dict) and bool(h.get("status"))
+            return h if isinstance(h, dict) and h.get("status") else None
         except Exception:
-            return False
+            return None
+
+    def rag_healthy(self) -> bool:
+        return self.rag_health() is not None
 
     def _service_down_message(self) -> str:
         return (
@@ -1012,25 +1022,84 @@ class ToolApp:
         threading.Thread(target=_watch_proc, daemon=True, name="wzz-rag-launch-watch").start()
         return True
 
+    def wait_rag_ready(self, timeout: float = RAG_READY_WAIT_SEC) -> bool:
+        """拉起后轮询 /health，等待服务真正就绪（冷启动加载索引 / 模型需要时间）。"""
+        deadline = time.time() + timeout
+        while time.time() < deadline and not self.stop_event.is_set():
+            if self.rag_healthy():
+                return True
+            time.sleep(1.0)
+        return False
+
+    def _warmup_rag(self) -> None:
+        """后台预热本地模型：开机后首次 /rewrite 会触发 Ollama 冷加载模型（常 >12s），
+        提前发一次轻量请求，把冷启动耗时消化在用户按热键之前。"""
+        try:
+            res = http_post_json(
+                "http://127.0.0.1:%d/rewrite" % self.port,
+                {"text": "你好", "session_id": "wzz_warmup"},
+                timeout=RAG_WARMUP_TIMEOUT_SEC,
+            )
+            LOG.info("RAG 服务预热完成：mode=%s", res.get("mode", ""))
+        except Exception as exc:
+            LOG.warning("RAG 服务预热未完成：%s", type(exc).__name__)
+
+    def _notify_rag_ready(self, action: str) -> None:
+        """RAG 服务启动 / 重启成功通知（属于始终显示的启动成功类通知）。"""
+        h = self.rag_health()
+        status_note = ""
+        if h and h.get("status") != "ok":
+            status_note = "（状态：%s，部分能力可能不可用）" % h.get("status")
+        self.notify(APP_TITLE, "本地 RAG 服务%s（端口 %d）%s" % (action, self.port, status_note), important=True)
+
+    def startup_rag(self, force_launch: bool = False, announce_already_running: bool = False) -> bool:
+        """确保 RAG 就绪 + 预热 + 通知启动成功，返回是否就绪。"""
+        if self.rag_healthy():
+            with self._rag_ready_lock:
+                prev = self._rag_ready
+                self._rag_ready = True
+            if prev is False:
+                self._notify_rag_ready("已恢复并就绪")
+            elif announce_already_running:
+                self._notify_rag_ready("已就绪")
+            threading.Thread(target=self._warmup_rag, daemon=True, name="wzz-rag-warmup").start()
+            return True
+        with self._rag_ready_lock:
+            prev = self._rag_ready
+            self._rag_ready = False
+        if not self.ensure_rag_service(force_launch=force_launch):
+            self.notify(APP_TITLE, "拉起本地 RAG 服务失败：请先运行项目根目录 install.bat 完成安装，详见 tool.log", important=True)
+            return False
+        if not self.wait_rag_ready():
+            self.notify(APP_TITLE, "本地 RAG 服务启动超时（端口 %d），请查看 rag_server.err.log" % self.port, important=True)
+            return False
+        with self._rag_ready_lock:
+            self._rag_ready = True
+        self._notify_rag_ready("已重启并就绪" if prev is True else "已启动并就绪")
+        threading.Thread(target=self._warmup_rag, daemon=True, name="wzz-rag-warmup").start()
+        return True
+
     def keepalive_loop(self) -> None:
         if os.environ.get("WZZ_TOOL_NO_KEEPALIVE", "") == "1":
             return
         interval_sec = max(1, int(self.cfg.get("rag_check_interval_min", 30))) * 60
         if self.stop_event.wait(2.0):
             return
+        first = True
         while not self.stop_event.is_set():
             try:
-                if not self.rag_healthy():
-                    self.ensure_rag_service()
+                self.startup_rag(force_launch=False, announce_already_running=first)
             except Exception:
                 pass
+            first = False
             if self.stop_event.wait(interval_sec):
                 break
 
     # -------------------- 通知 --------------------
     def notify(self, title: str, msg: str, important: bool = False) -> None:
-        """发送通知。important=True 为关键通知（启动失败 / 报错 / 断联等），
-        不受 settings.json 中 notify=false 的影响，始终显示。"""
+        """发送通知。important=True 为始终显示的通知：
+        错误类（启动失败 / 报错 / 断联等）以及工具 / RAG 启动、重启成功通知，
+        不受 settings.json 中 notify=false 的影响。"""
         with self._notify_lock:
             self._notify_queue.append((str(title), str(msg), bool(important)))
         if self.hwnd:
@@ -1048,7 +1117,7 @@ class ToolApp:
     def _show_balloon_now(self, title: str, msg: str, important: bool = False) -> None:
         if not self.hwnd:
             return
-        # 普通通知受 notify 配置控制；关键通知（错误 / 断联等）始终显示
+        # 普通通知受 notify 配置控制；错误类与启动 / 重启成功通知始终显示
         if not important and not self.cfg.get("notify", True):
             return
         if self._show_winrt_toast(title, msg):
@@ -1209,7 +1278,15 @@ class ToolApp:
 
     def _call_rewrite(self, text: str, timeout: float):
         url = "http://127.0.0.1:%d/rewrite" % self.port
-        res = http_post_json(url, {"text": text, "session_id": "wzz_tool"}, timeout=timeout)
+        payload = {"text": text, "session_id": "wzz_tool"}
+        try:
+            res = http_post_json(url, payload, timeout=timeout)
+        except TimeoutError:
+            # 开机后首次 /rewrite 常因 Ollama 冷加载模型超过默认 12s，并非服务断联；
+            # 延长超时重试一次，避免首次使用必然失败。
+            retry_timeout = max(COLD_RETRY_TIMEOUT_SEC, timeout * 2)
+            LOG.info("首次润色请求超时（%.1fs），延长至 %.1fs 重试", timeout, retry_timeout)
+            res = http_post_json(url, payload, timeout=retry_timeout)
         out = str(res.get("rewritten") or "").strip()
         idiom = str(res.get("idiom") or "").strip()
         if res.get("mode") == "game" or not out:
@@ -1274,7 +1351,10 @@ class ToolApp:
             out, idiom = self._call_rewrite(text, timeout)
         except Exception as exc:
             self._restore_clipboard(orig_text)
-            self.notify(APP_TITLE, "文绉绉：服务暂不可用（%s）。%s" % (type(exc).__name__, self._service_down_message()), important=True)
+            if self.rag_healthy():
+                self.notify(APP_TITLE, "文绉绉：润色响应异常（%s，可能首次加载模型较慢），原文未动，可稍后再试" % type(exc).__name__, important=True)
+            else:
+                self.notify(APP_TITLE, "文绉绉：服务暂不可用（%s）。%s" % (type(exc).__name__, self._service_down_message()), important=True)
             LOG.warning("选区润色失败：%s len=%d", type(exc).__name__, len(text))
             return
         if not out:
@@ -1334,7 +1414,10 @@ class ToolApp:
         try:
             out, idiom = self._call_rewrite(text, timeout)
         except Exception as exc:
-            self.notify(APP_TITLE, "文绉绉：服务暂不可用（%s）。%s" % (type(exc).__name__, self._service_down_message()), important=True)
+            if self.rag_healthy():
+                self.notify(APP_TITLE, "文绉绉：润色响应异常（%s，可能首次加载模型较慢），可稍后再试" % type(exc).__name__, important=True)
+            else:
+                self.notify(APP_TITLE, "文绉绉：服务暂不可用（%s）。%s" % (type(exc).__name__, self._service_down_message()), important=True)
             LOG.warning("剪贴板润色失败：%s len=%d", type(exc).__name__, len(text))
             return
         if not out:
@@ -1397,10 +1480,9 @@ class ToolApp:
             def _check():
                 if self.rag_healthy():
                     self.notify(APP_TITLE, "本地 RAG 服务运行正常（端口 %d）" % self.port)
-                elif self.ensure_rag_service(force_launch=True):
-                    self.notify(APP_TITLE, "已后台拉起本地 RAG 服务，约 10 秒后就绪")
                 else:
-                    self.notify(APP_TITLE, "拉起本地 RAG 服务失败：请先运行项目根目录 install.bat 完成安装，详见 tool.log", important=True)
+                    # startup_rag 会等待 /health 就绪、后台预热并发送启动成功 / 失败通知
+                    self.startup_rag(force_launch=True)
             threading.Thread(target=_check, daemon=True).start()
         elif cmd == ID_MENU_EXIT:
             user32.PostMessageW(self.hwnd, WM_CLOSE, 0, 0)
@@ -1498,7 +1580,10 @@ class ToolApp:
             os.getpid(), self.port, self.cfg.get("hotkey_rewrite"), self.cfg.get("hotkey_clipboard"), self.conflicts,
         )
         if self.conflicts:
-            self.notify(APP_TITLE, "热键注册有问题：" + "；".join(self.conflicts) + "。可在右键菜单「打开工具设置文件」修改后重新加载。", important=True)
+            self.notify(APP_TITLE, "文绉绉已启动，但热键注册有问题：" + "；".join(self.conflicts) + "。可在右键菜单「打开工具设置文件」修改后重新加载。", important=True)
+        else:
+            self.notify(APP_TITLE, "文绉绉已启动并就绪（%s / %s）" % (
+                self.cfg.get("hotkey_rewrite"), self.cfg.get("hotkey_clipboard")), important=True)
 
         threading.Thread(target=self.keepalive_loop, daemon=True, name="wzz-tool-keepalive").start()
 
