@@ -17,6 +17,14 @@
 
 ---
 
+## 演示视频
+
+https://github.com/user-attachments/assets/98182491-c86f-469e-8e8d-ba8e03b2e4c1
+
+在微信输入框里打一句「2026年就要过了，大家继续努力」，全选后按 `Alt + Shift + Z`，约 2 秒后原位替换为「岁将逝，再接再厉，毋或懈怠。」，托盘同步气泡提示替换用时与命中的成语。
+
+> 视频中的群标题、成员昵称与对方头像已做打码处理。播放器没有加载出来时，可[直接打开视频](https://github.com/user-attachments/assets/98182491-c86f-469e-8e8d-ba8e03b2e4c1)，或下载仓库内的 [`images/demo.mp4`](images/demo.mp4)。
+
 ## 效果示例
 
 | 原句（大白话） | 文绉绉润色后 |
@@ -211,7 +219,7 @@ wenzhouzhou/
 ├── install.bat / install.ps1        # 一键安装（创建 venv、拉取本地模型、建向量索引、配置、装托盘）
 ├── start.bat / start.ps1            # 启动托盘与本地 RAG 服务
 ├── uninstall.bat / uninstall.ps1    # 卸载托盘 / 自启 / 停止服务
-├── images/logo.png
+├── images/logo.png / demo.mp4       # 品牌 Logo 与演示视频
 ├── wzz_rag/                         # 本地 RAG 改写服务（FastAPI）
 │   ├── app/                         # 配置、Embedding、Ollama、Chroma、Pipeline、校验、设置页
 │   ├── scripts/                     # merge_idiom_data.py / download_index.py / build_index.py / ask.py / evaluate.py ...
